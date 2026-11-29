@@ -7,7 +7,6 @@ import android.view.View
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -29,12 +28,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private val io = Executors.newSingleThreadExecutor()
 
-    private val pickGame = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        try {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: SecurityException) {
-        }
+    private val pickGame = FilePicker(this) { uris -> uris.forEach(::importGame) }
+
+    private fun importGame(uri: Uri) {
         io.execute {
             val r = repo.import(uri)
             runOnUiThread {
@@ -79,7 +75,7 @@ class MainActivity : AppCompatActivity() {
             adapter = this@MainActivity.adapter
         }
         findViewById<ExtendedFloatingActionButton>(R.id.add_game).setOnClickListener {
-            pickGame.launch(arrayOf("*/*"))
+            pickGame.launch(getString(R.string.add_game), multiple = true, persistable = true)
         }
     }
 
