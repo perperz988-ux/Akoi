@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="zp_primary">#FF3D5AFE</color>
+    <color name="zp_secondary">#FFFF5252</color>
+    <color name="zp_background">#FF101218</color>
+    <color name="zp_surface">#FF1A1D26</color>
+    <color name="zp_on_surface">#FFE6E8EF</color>
+    <color name="zp_muted">#FF9AA0B4</color>
+    <color name="ic_launcher_background">#FF1A1D26</color>
+</resources>

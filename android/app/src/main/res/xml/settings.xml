@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+    <PreferenceCategory app:title="Graphics">
+        <ListPreference app:key="resolution_scale" app:title="Resolution scale" app:defaultValue="1"
+            app:entries="@array/scale_names" app:entryValues="@array/scale_values" app:useSimpleSummaryProvider="true" />
+        <ListPreference app:key="fps_limit" app:title="FPS limit" app:defaultValue="60"
+            app:entries="@array/fps_names" app:entryValues="@array/fps_values" app:useSimpleSummaryProvider="true" />
+        <SwitchPreferenceCompat app:key="vsync" app:title="VSync" app:defaultValue="true" />
+        <SwitchPreferenceCompat app:key="shader_cache" app:title="Shader / pipeline cache" app:defaultValue="true"
+            app:summary="Persist the Vulkan pipeline cache and translated shaders" />
+        <ListPreference app:key="texture_filter" app:title="Texture filtering" app:defaultValue="1"
+            app:entries="@array/filter_names" app:entryValues="@array/filter_values" app:useSimpleSummaryProvider="true" />
+        <ListPreference app:key="performance_mode" app:title="Performance mode" app:defaultValue="1"
+            app:entries="@array/perf_names" app:entryValues="@array/perf_values" app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="Vulkan">
+        <SwitchPreferenceCompat app:key="vulkan_mailbox" app:title="Prefer MAILBOX when VSync is off" app:defaultValue="false" />
+        <SwitchPreferenceCompat app:key="vulkan_validation" app:title="Validation layers" app:defaultValue="false"
+            app:summary="Requires VK_LAYER_KHRONOS_validation to be installed on the device" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="Audio">
+        <SwitchPreferenceCompat app:key="audio_enabled" app:title="Audio output (AAudio low latency)" app:defaultValue="true" />
+        <SeekBarPreference app:key="audio_volume" app:title="Volume" app:defaultValue="100" android:max="100"
+            app:showSeekBarValue="true" xmlns:android="http://schemas.android.com/apk/res/android" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="Interface &amp; debugging">
+        <SwitchPreferenceCompat app:key="show_perf_overlay" app:title="Performance overlay" app:defaultValue="true" />
+        <SwitchPreferenceCompat app:key="developer_mode" app:title="Developer mode" app:defaultValue="false" />
+        <SwitchPreferenceCompat app:key="instruction_logging" app:title="Instruction logging"
+            app:summary="Records executed instructions (forces the interpreter tier; slow)" app:defaultValue="false" />
+        <ListPreference app:key="log_level" app:title="Log level" app:defaultValue="2"
+            app:entries="@array/log_names" app:entryValues="@array/log_values" app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+</PreferenceScreen>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ZperSwitch</string>
+    <string name="library">Library</string>
+    <string name="recent">Recent</string>
+    <string name="add_game">Add game</string>
+    <string name="settings">Settings</string>
+    <string name="controllers">Controller configuration</string>
+    <string name="system_files">System files</string>
+    <string name="performance">Performance monitor</string>
+    <string name="developer">Developer tools</string>
+    <string name="self_test">Run built-in self-test</string>
+    <string name="play">Play</string>
+    <string name="empty_library">No games yet.\n\nTap “Add game” and pick a file you legally own (NRO homebrew, or NSP / XCI / NCA dumped from your own console).\n\nOr run the built-in self-test from the menu.</string>
+    <string name="missing_components">Required system components are missing. Please provide legally obtained files.</string>
+    <string name="legal_notice">ZperSwitch does not include, download or distribute any Nintendo firmware, games, encryption keys or other proprietary files. Provide only files you have dumped yourself from hardware you own.</string>
+</resources>

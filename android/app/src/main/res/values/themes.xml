@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ZperSwitch" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/zp_primary</item>
+        <item name="colorSecondary">@color/zp_secondary</item>
+        <item name="android:colorBackground">@color/zp_background</item>
+        <item name="colorSurface">@color/zp_surface</item>
+        <item name="colorOnSurface">@color/zp_on_surface</item>
+        <item name="android:statusBarColor">@color/zp_background</item>
+        <item name="android:navigationBarColor">@color/zp_background</item>
+    </style>
+    <style name="Theme.ZperSwitch.Fullscreen">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

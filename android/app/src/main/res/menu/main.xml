@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/menu_self_test" android:title="@string/self_test" />
+    <item android:id="@+id/menu_system_files" android:title="@string/system_files" />
+    <item android:id="@+id/menu_settings" android:title="@string/settings" />
+    <item android:id="@+id/menu_controllers" android:title="@string/controllers" />
+    <item android:id="@+id/menu_performance" android:title="@string/performance" />
+    <item android:id="@+id/menu_developer" android:title="@string/developer" />
+</menu>
