@@ -1,0 +1,157 @@
+<title>ZperSwitch</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one column "spec sheet" — hero with live self-test canvas, then status matrix, architecture, build/download. */
+:root{
+  --bg:#f3f4f8; --panel:#ffffff; --fg:#151823; --muted:#5b6275; --line:#dde0ea;
+  --blue:#2f4cf0; --red:#e5484d; --ok:#1f8a4c; --warn:#b26a00; --todo:#7b8194;
+  --code:#eceef5;
+  --display:"Chakra Petch", "Segoe UI", system-ui, sans-serif;
+  --body:"IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --mono:"IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1117; --panel:#171a23; --fg:#e7e9f1; --muted:#9aa1b6; --line:#2a2f3d;
+  --blue:#6b83ff; --red:#ff6b70; --ok:#4cc27e; --warn:#e5a440; --todo:#8a90a3; --code:#1f2330; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1117; --panel:#171a23; --fg:#e7e9f1; --muted:#9aa1b6; --line:#2a2f3d;
+  --blue:#6b83ff; --red:#ff6b70; --ok:#4cc27e; --warn:#e5a440; --todo:#8a90a3; --code:#1f2330; color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.55;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1040px;margin:0 auto;padding-block:32px 64px;display:grid;gap:48px}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0}
+h1{font-size:clamp(2.4rem,6vw,3.6rem);letter-spacing:.01em;line-height:1}
+h1 .l{color:var(--blue)} h1 .r{color:var(--red)}
+h2{font-size:1.5rem;margin-bottom:14px}
+p{margin:0;max-width:68ch}
+.eyebrow{font-family:var(--mono);font-size:.75rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.hero{display:grid;grid-template-columns:1.1fr 1fr;gap:32px;align-items:center}
+.hero > *{min-width:0}
+.hero .copy{display:grid;gap:16px}
+.screen{background:#000;border-radius:14px;padding:10px;border:2px solid var(--line)}
+.screen canvas{width:100%;height:auto;display:block;image-rendering:pixelated;border-radius:6px;aspect-ratio:16/9;max-width:100%}
+.screen .cap{font-family:var(--mono);font-size:.72rem;color:#9aa1b6;padding:8px 4px 0;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.btns{display:flex;gap:10px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border-radius:10px;font-weight:600;text-decoration:none;
+  border:1.5px solid var(--blue);color:var(--blue);font-family:var(--body)}
+.btn.primary{background:var(--blue);color:#fff}
+.btn:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.notice{border-left:4px solid var(--red);background:var(--panel);padding:14px 16px;border-radius:0 10px 10px 0}
+.notice code{font-family:var(--mono);font-size:.85em}
+table{border-collapse:collapse;width:100%;min-width:640px;background:var(--panel)}
+.tablebox{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:var(--mono);font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:500}
+tr:last-child td{border-bottom:0}
+td.area{font-weight:600;white-space:nowrap}
+.pill{display:inline-block;font-family:var(--mono);font-size:.7rem;padding:2px 8px;border-radius:99px;border:1px solid currentColor;white-space:nowrap}
+.done{color:var(--ok)} .part{color:var(--warn)} .todo{color:var(--todo)}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.mod{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;display:grid;gap:6px;min-width:0}
+.mod b{font-family:var(--mono);color:var(--blue);font-weight:500}
+.mod span{color:var(--muted);font-size:.9rem}
+pre{background:var(--code);border-radius:10px;padding:14px 16px;overflow-x:auto;font-family:var(--mono);font-size:.82rem;margin:0;line-height:1.6}
+.flow{font-family:var(--mono);font-size:.82rem;color:var(--muted);overflow-x:auto;white-space:nowrap;padding-bottom:4px}
+.flow b{color:var(--fg);font-weight:500}
+.tests{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.t{display:flex;gap:10px;align-items:center;font-size:.9rem}
+.t i{width:12px;height:12px;border-radius:2px;background:var(--ok);flex:none}
+.foot{color:var(--muted);font-size:.85rem;border-top:1px solid var(--line);padding-top:18px}
+@media (max-width:820px){.hero{grid-template-columns:1fr}.grid3{grid-template-columns:1fr 1fr}}
+@media (max-width:480px){.grid3{grid-template-columns:1fr}}
+</style>
+
+<div class="wrap">
+  <section class="hero">
+    <div class="copy">
+      <div class="eyebrow">Android ARM64 · C++20 core · Kotlin UI · Vulkan</div>
+      <h1><span class="l">Zper</span><span class="r">Switch</span></h1>
+      <p>A from-scratch Nintendo Switch emulator foundation for Android. It ships a real AArch64 CPU with an interpreter and a translation-cache tier, a 39-bit paged address space, an HLE Horizon kernel, loaders for NRO, NSO, NCA, NSP and XCI, a Vulkan presenter, AAudio output and full developer tools.</p>
+      <p>It runs its built-in self-test homebrew end to end today. Commercial games are not playable yet: the HLE system services they call are the next milestone, and the app says so instead of faking it.</p>
+      <div class="btns">
+        <a class="btn primary" href="https://github.com/perperz988-ux/akoi/releases/tag/zperswitch-dev">Download APK (arm64)</a>
+        <a class="btn" href="https://github.com/perperz988-ux/akoi/tree/claude/zperswitch">Source code</a>
+      </div>
+    </div>
+    <div class="screen">
+      <canvas id="fb" width="320" height="180" aria-label="Recreation of the self-test screen"></canvas>
+      <div class="cap"><span>self-test · 320×180 guest framebuffer</span><span id="fps">13/13 pass</span></div>
+    </div>
+  </section>
+
+  <div class="notice"><strong>No Nintendo files included.</strong> ZperSwitch never bundles, downloads or redistributes firmware, games or keys. Provide your own dumps from hardware you own (<code>prod.keys</code>, <code>title.keys</code>, firmware NCAs). If they are missing the loader reports: “Required system components are missing. Please provide legally obtained files.”</div>
+
+  <section>
+    <h2>Subsystem status</h2>
+    <div class="tablebox"><table>
+      <thead><tr><th>Area</th><th>State</th><th>What exists</th><th>Missing next</th></tr></thead>
+      <tbody>
+        <tr><td class="area">CPU</td><td><span class="pill done">working</span></td><td>A64 integer ISA, loads/stores incl. pairs and exclusives, system registers, scalar FP, SIMD subset. Interpreter + pre-decoded block cache with write-watch invalidation, breakpoints, stepping, tracing.</td><td>Full NEON, native ARM64 JIT backend</td></tr>
+        <tr><td class="area">Memory</td><td><span class="pill done">working</span></td><td>39-bit space, two-level page table, packed permissions, faults, aliasing, region queries, exclusive monitor</td><td>Multicore sync</td></tr>
+        <tr><td class="area">Kernel</td><td><span class="pill part">partial</span></td><td>Heap, memory SVCs, threads, priority scheduler, mutex / condvar arbitration, waits, ticks, TLS, GetInfo</td><td>IPC services: sm, fs, hid, vi, nvdrv, audren</td></tr>
+        <tr><td class="area">Loader</td><td><span class="pill done">working</span></td><td>NRO with title and icon, NSO with LZ4, NCA header (AES-XTS), key area, title keys, AES-CTR ExeFS, NSP, XCI</td><td>RomFS, BKTR updates</td></tr>
+        <tr><td class="area">GPU</td><td><span class="pill part">partial</span></td><td>Pushbuffer decoding, engine binding, register files, software test raster, Vulkan blit presenter with VSync modes, timestamps, pipeline cache</td><td>Maxwell 3D execution, shader translation to SPIR-V</td></tr>
+        <tr><td class="area">Audio</td><td><span class="pill done">working</span></td><td>Lock-free ring, voice mixer with resampling, AAudio low-latency stream</td><td>audren / audout services</td></tr>
+        <tr><td class="area">Input</td><td><span class="pill done">working</span></td><td>Touch overlay, Bluetooth and USB pads, sticks, triggers, hats, rebinding</td><td>hid shared memory</td></tr>
+        <tr><td class="area">Saves</td><td><span class="pill done">working</span></td><td>Global and per-game config, save directories, 3 save-state slots, crash logs</td><td>Guest save-data FS</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>Modules</h2>
+    <div class="grid3">
+      <div class="mod"><b>cpu/</b><span>decoder, interpreter, translation cache, CPU core</span></div>
+      <div class="mod"><b>memory/</b><span>address space, page tables, permissions</span></div>
+      <div class="mod"><b>kernel/</b><span>HLE Horizon SVCs, scheduler, ZDBG test device</span></div>
+      <div class="mod"><b>loader/</b><span>NRO NSO NCA NSP XCI, AES, keys, firmware scan</span></div>
+      <div class="mod"><b>gpu/</b><span>command processor, frame queue, shader/, vulkan/</span></div>
+      <div class="mod"><b>audio/</b><span>mixer, sample ring, AAudio sink</span></div>
+      <div class="mod"><b>input/</b><span>controller state, mapping profiles</span></div>
+      <div class="mod"><b>filesystem/</b><span>VFS over SAF descriptors, PFS0/HFS0, save layout</span></div>
+      <div class="mod"><b>debug/</b><span>perf counters, hexdump; tools in the app</span></div>
+      <div class="mod"><b>core/</b><span>System orchestration, config, save states</span></div>
+      <div class="mod"><b>android/</b><span>Kotlin app, JNI bridge, Gradle</span></div>
+      <div class="mod"><b>tests/</b><span>41 host tests + original self-test NRO</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Frame path</h2>
+    <p class="flow"><b>guest ARM64 code</b> → cached block executor → <b>svc</b> → HLE kernel → GPU command processor → guest framebuffer → <b>frame queue</b> → Vulkan copy + blit → swapchain → screen</p>
+  </section>
+
+  <section>
+    <h2>Self-test homebrew</h2>
+    <p style="margin-bottom:14px">An original NRO assembled at runtime by ZperSwitch's own assembler. It checks 13 behaviours, then renders, plays a tone, reads input and paces on VSync. Run it from the app menu: <em>Run built-in self-test</em>.</p>
+    <div class="tests" id="tests"></div>
+  </section>
+
+  <section>
+    <h2>Build it yourself</h2>
+    <pre>cmake -S . -B build -G Ninja &amp;&amp; cmake --build build &amp;&amp; ./build/zptests
+cd android &amp;&amp; ./gradlew assembleRelease    # SDK 35, NDK 27.2.12479018</pre>
+  </section>
+
+  <p class="foot">Experimental software. Not affiliated with or endorsed by Nintendo. Branch <span style="font-family:var(--mono)">claude/zperswitch</span> of perperz988-ux/akoi.</p>
+</div>
+
+<script>
+const names=["integer multiply-add","loop + conditional branch","udiv/sdiv/msub","NZCV flags + conditions","bitfield/rev/clz/logical imm","loads/stores + stack pairs","exclusive monitor (LDXR/STXR)","floating point","recursion (BL/RET)","heap (svcSetHeapSize)","svcQueryMemory","TLS (TPIDRRO_EL0)","system tick"];
+const tl=document.getElementById('tests');
+names.forEach((n,i)=>{const d=document.createElement('div');d.className='t';d.innerHTML='<i></i><span>'+(i+1)+'. '+n+'</span>';tl.appendChild(d)});
+// Same drawing rules as the guest program: gradient R=(x+frame)&255, G=(2y)&255, B=0x40; green status squares; player square.
+const c=document.getElementById('fb'),g=c.getContext('2d'),img=g.createImageData(320,180);
+let frame=0,px=150,py=80,dir=1;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function draw(){
+  const d=img.data;
+  for(let y=0;y<180;y++){const G=(y*2)&255;for(let x=0;x<320;x++){const o=(y*320+x)*4;d[o]=(x+frame)&255;d[o+1]=G;d[o+2]=0x40;d[o+3]=255}}
+  g.putImageData(img,0,0);
+  g.fillStyle='#00c000';for(let i=0;i<13;i++)g.fillRect(4+i*12,4,10,10);
+  g.fillStyle='#ffffff';g.fillRect(px,py,20,20);
+}
+function tick(){frame++;px+=dir*2;if(px>280||px<20)dir=-dir;draw();requestAnimationFrame(tick)}
+draw();if(!reduce)requestAnimationFrame(tick);
+</script>
