@@ -55,6 +55,12 @@ class SystemFilesActivity : AppCompatActivity() {
             reload()
         }
         reload()
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_PICK_KEYS, false))
+            pickKeys.launch("Select prod.keys / title.keys", multiple = true)
+    }
+
+    companion object {
+        const val EXTRA_PICK_KEYS = "pick_keys"
     }
 
     private fun reload() {
@@ -100,6 +106,8 @@ class SystemFilesActivity : AppCompatActivity() {
             runOnUiThread {
                 reload()
                 val st = MainActivity.parseStatus(NativeLib.systemStatus())
+                if (st["header_key"] == "1" && st["firmware_present"] != "1")
+                    report.append("\nNext: select your firmware files below.")
                 if (report.contains("prod.keys") && st["header_key"] != "1")
                     report.append("\nWarning: prod.keys has no valid header_key, NCA/NSP/XCI cannot be opened.")
                 message("Keys", report.toString().trim())

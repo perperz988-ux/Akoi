@@ -82,6 +82,23 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        firstRunSetup()
+    }
+
+    /** One-time prompt: point the app at the user's own keys and firmware. */
+    private fun firstRunSetup() {
+        val prefs = getSharedPreferences("ui", MODE_PRIVATE)
+        val st = parseStatus(NativeLib.systemStatus())
+        if (st["header_key"] == "1" || prefs.getBoolean("setup_dismissed", false)) return
+        AlertDialog.Builder(this)
+            .setTitle("Set up system files")
+            .setMessage("To open NSP / XCI / NCA files, select your own prod.keys and title.keys once. " +
+                "They stay on this phone. After that only firmware is needed.\n\nHomebrew (.nro) and the self-test work without them.")
+            .setPositiveButton("Select keys") { _, _ ->
+                startActivity(Intent(this, SystemFilesActivity::class.java).putExtra(SystemFilesActivity.EXTRA_PICK_KEYS, true))
+            }
+            .setNegativeButton("Later") { _, _ -> prefs.edit().putBoolean("setup_dismissed", true).apply() }
+            .show()
     }
 
     private fun refresh() {
