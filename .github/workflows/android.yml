@@ -2,8 +2,11 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ main, 'claude/**' ]
+    branches: [ main, 'claude/**', 'ccr-**' ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   apk:
@@ -25,8 +28,21 @@ jobs:
       - name: Build debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
-      - name: Upload APK
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk isla-brava.apk
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: port-solano-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: isla-brava-apk
+          path: isla-brava.apk
+      - name: Publish GitHub Release (direct download link)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="isla-brava-build-${{ github.run_number }}"
+          gh release create "$TAG" isla-brava.apk \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Isla Brava — APK (build ${{ github.run_number }})" \
+            --notes "APK de Android de Isla Brava. Descárgalo en el móvil, ábrelo y permite 'instalar apps desconocidas'. Rama: ${{ github.ref_name }}" \
+            --latest

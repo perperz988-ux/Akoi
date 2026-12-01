@@ -1,10 +1,6 @@
 {
   "appId": "com.portsolano.game",
-  "appName": "Port Solano",
+  "appName": "Isla Brava",
   "webDir": "dist",
-  "android": {
-    "allowMixedContent": false,
-    "backgroundColor": "#000000",
-    "webContentsDebuggingEnabled": false
-  }
+  "android": { "allowMixedContent": false, "backgroundColor": "#000000", "webContentsDebuggingEnabled": false }
 }

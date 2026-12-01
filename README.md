@@ -1,113 +1,64 @@
-# PORT SOLANO
+# ISLA BRAVA
 
-An original open-world crime-action game for Android phones (landscape, touch + gamepad).
-Everything — the city, story, characters, vehicles, weapons, audio — is original; there is no
-GTA / real-brand content. The game is written in **TypeScript + Three.js (WebGL2)** and packaged
-for Android with **Capacitor**. Every texture, model and sound is generated procedurally at runtime,
-so the whole game ships as a ~1 MB bundle with no external assets.
+Juego de mundo abierto tropical para **Android (APK)**: crimen, lanchas, islas y un golpe final a un superyate.
+Hecho con **Three.js (WebGL2)** y empaquetado con **Capacitor**. Toda la historia, misiones, personajes y lugares son originales.
 
-## Run it
+## Descargar el APK
 
+Cada push compila el APK en GitHub Actions y lo publica en **Releases**:
+`https://github.com/perperz988-ux/Akoi/releases/latest` → descarga `isla-brava.apk` en el móvil → ábrelo →
+permite *instalar apps de origen desconocido*. (Sustituye a la app anterior "Port Solano", usa el mismo id de paquete.)
+
+## El juego
+
+**Cayos de Bravura**: 4 islas y varios bancos de arena (2,6 km × 2,6 km).
+* **Cayo Dante**: la villa moderna del protagonista (planta abierta con cristaleras, piscina infinita, tarima, dormitorio
+  para dormir/guardar, muelle privado con su lancha).
+* **Isla Brava**: pueblo art‑déco en tonos pastel con calles, farolas, palmeras, hotel, tienda, taller, comisaría,
+  puerto deportivo con pantalanes y lanchas, colinas y la playa este con el bar **La Ola**.
+* **Cayo Hueso Negro**: almacén y contenedores de la banda *Los Tiburones*.
+* **Cayo Perla**: club de playa, con el superyate **Reina del Mar** fondeado al lado. **Cayo Tortuga**: faro con haz giratorio.
+
+**Historia (7 misiones)** — Dante Reyes vuelve a los cayos tras ocho años:
+1. *Volver a casa* — de la villa al puerto en lancha y al bar La Ola.
+2. *Las llaves de Tito* — robar un deportivo, despistar a la policía y entregarlo en el taller.
+3. *La tienda de la esquina* — atraco a punta de pistola y huida con 2 estrellas.
+4. *Persecución en el agua* — persecución de lanchas con tiroteo hasta Hueso Negro.
+5. *Contrabando en el arrecife* — recoger 4 paquetes flotantes contrarreloj mientras te cazan lanchas.
+6. *Hueso Negro* — asalto al almacén de la banda (sigilo posible) y robar el libro de cuentas.
+7. *La Reina del Mar* — de noche: abordar el yate por la popa, neutralizar 7 guardias, abrir la caja fuerte y escapar de la Guardia Costera.
+
+Después, mundo libre.
+
+**Sistemas**: humano realista (avatar con ropa, barba y sombrero) con animaciones de captura de movimiento retargeteadas
+más poses procedurales (apuntar, timón, nadar, caer); NPCs civiles/pandilleros/guardias/policía con variaciones de ropa y piel;
+coches con pintura clearcoat, suspensión sobre el terreno y daños; lanchas con casco modelado, flotación sobre el oleaje,
+cabeceo al planear y estela de espuma; disparos con asistencia de apuntado táctil, trazadoras, explosiones; nivel de búsqueda
+de 5 estrellas (patrullas en coche y lanchas, detención, despiste); ciclo día/noche; flamencos y loros animados; guardado.
+
+**Shaders**: océano propio (oleaje Gerstner compartido con la física de los barcos, normales animadas, color por profundidad
+real → lagunas turquesa y azul profundo, fresnel, brillos del sol y la luna, espuma en la orilla y crestas, transparencia en la orilla),
+cielo físico (Preetham) con IBL horneado para los reflejos PBR, terreno con detalle procedural y arena mojada, palmeras y arbustos
+con viento en el vertex shader, sombras suaves, bloom HDR y gradación de color cinematográfica (viñeta, grano, contraste).
+
+## Controles
+* **Táctil**: joystick a la izquierda, arrastrar a la derecha para mirar; botones DISPARO, APUNTAR, SALTAR, CORRER,
+  coche (subir/bajar), USAR (misiones/dormir/mantener), ARMA, FRENO, MAPA, pausa.
+* **Teclado/ratón**: WASD, ratón, clic izq. disparar, clic dcho. apuntar, F subir/bajar, E usar, Espacio saltar/freno,
+  Shift correr, Q arma, M mapa, Esc pausa. Mando compatible.
+* Gráficos BAJA / MEDIA / ALTA en el menú.
+
+## Desarrollo
 ```bash
 npm install
-npm run dev          # desktop browser (WASD + mouse, or force touch controls in Settings)
-npm run build        # type-check + production bundle in dist/
+npm run dev            # navegador
+npm run build          # bundle web en dist/
+npm run android:sync   # build + copiar a android/ (luego abrir en Android Studio)
 ```
+Código en `src/`: `terrain.js` (islas), `water.js` (océano), `sky.js`, `world.js` (pueblo, villa, puerto, yate…),
+`character.js` (avatar + retargeting), `player.js`, `vehicles.js`, `npcs.js` (IA y policía), `missions.js`, `hud.js`, `input.js`, `audio.js`, `main.js`.
 
-### Build the Android APK
-
-* **CI (recommended):** push the branch — `.github/workflows/android.yml` builds
-  `app-debug.apk` on a GitHub runner and uploads it as the `port-solano-debug-apk` artifact.
-* **Locally:** install Android Studio (SDK 34, JDK 17), then
-  `npm run android:sync && npm run android:open` and press *Run* (or `cd android && ./gradlew assembleDebug`).
-
-The native project (`android/`) is pre-configured: forced landscape, immersive full-screen, keep-screen-on,
-display-cutout aware, hardware accelerated, `largeHeap`, vibration haptics, Back button → pause menu,
-app-private save storage (Capacitor Filesystem, mirrored in localStorage).
-
-## The game
-
-**Setting.** Port Solano — a 3.2 km × 3.2 km fictional Florida-style coastal city: Downtown skyscrapers,
-Midtown with back alleys, Bellavista Heights (luxury), Coral Key (private island), Ocean Mile resorts,
-Sunreef Beach, Palm Hollow suburbs, Ironside (poorer district), Saltworks Port (industry, containers,
-gantry cranes), Galleria shopping district, Solano International airport, Vela Marina, Mirador Park,
-Cypress Flats (rural), a river with bridges, highways (Route 9, Bayshore Expressway), construction sites
-with climbable frames, and metro stations (underground interiors).
-
-**Story — "Undertow".** 12 missions across 4 chapters (vehicle theft, street race, dead-drop shootout,
-stealth infiltration, tailing a courier, a four-star heist & getaway, investigation, escort under attack,
-gang turf war, convoy ambush + business takeover, boat chase finale) with cinematic camera moments,
-subtitles, checkpoints, fail conditions, retry-from-checkpoint and rewards. Plus repeatable side jobs
-(3 street races, vehicle exports, courier runs, bounties) and random street events (muggings, accidents,
-gang shootouts, vehicle fires, stranded motorists, thieves on the run).
-
-**Systems.** Player (walk/jog/sprint/jump/crouch/swim/climb/dodge-roll/cover/stealth takedowns),
-8 fictional weapons (fists, bat, taser, pistol, SMG, shotgun, rifle, grenade), 30 original vehicles
-(sports, super, muscle, sedans, SUVs, pickups, bikes, boats, jet-ski, helicopter, service vehicles) with
-tyre-slip driving model, suspension, gearbox, nitro, damage + dents + fire + explosions, working
-headlights/brake lights/sirens, interiors and drivers; traffic with lights/yielding; pedestrians with
-routines, businesses opening/closing, witnesses who phone in crimes (unwitnessed crimes don't raise heat),
-memory of recent crimes, gossip bubbles and dialogue; police with 5 wanted levels (cruisers, SUVs, SWAT,
-helicopter, roadblocks, search phase, arrests); ambulances and fire crews; wildlife; economy (shops,
-dealer, garage tuning/paint, properties, passive-income businesses, relationships with 4 contacts);
-phone, GPS route, full map; 3 save slots + autosave.
-
-## Free Roam & Cheats
-
-* Title screen → **Free Roam (sandbox, no missions)**: starts at the beach condo with $1,000,000, all weapons, all
-  safehouses and contacts unlocked; missions/jobs are disabled (random street events can be switched off).
-* **⚡ CHEATS** button (always shown in Free Roam; in the story enable it in *Pause → Cheats*; `F1` on keyboard):
-  god mode, infinite stamina/ammo, super jump/speed, fly/noclip, slow motion, money & unlock-all, wanted level
-  control (never wanted / set 1–5 ★), spawn any of the 30 vehicles, time/weather/traffic/pedestrian controls,
-  explosions, spawn gang or police, indestructible vehicle, infinite nitro, teleport to any location or waypoint.
-
-## Controls
-
-Touch: floating joystick (left), drag the right side to look, context button (enter vehicles/shops, talk,
-rob when armed, start missions), fire / aim / jump / sprint / crouch / dodge / cover / reload / weapon;
-in vehicles gas / brake / handbrake / nitro / horn / view / radio / lights; helicopter up/down.
-**Settings → Controls → Edit touch layout** lets you drag and resize every button. Tilt-steering is optional.
-Gamepad (Android / Bluetooth) works automatically. Keyboard: WASD, Shift, Space, F enter/exit, E interact,
-C crouch, Q cover, Alt dodge, R reload, Tab weapon, V camera, H horn, M map, P phone, Esc pause.
-
-## Architecture (`src/`)
-
-| Module | Responsibility |
-| --- | --- |
-| `core/` | `Game` (main loop, state, streaming orchestration), `Input` (touch/keyboard/gamepad), event bus, math |
-| `settings/` | Graphics presets LOW–ULTRA, device detection → recommended preset, **dynamic resolution** governor |
-| `world/` | `CityLayout` (procedural city), `World` (cell streaming, 2-level LOD, software occlusion probe, merged geometry), `Collision` (spatial hash), `Interiors`, `Markers` (+GPS BFS), textures |
-| `env/` | Time of day, weather state machine (clear/cloudy/rain/storm/fog), sky shader, water shader, IBL bake |
-| `actors/` | `Player` controller, procedural animated `Humanoid` (+single-draw-call far LOD), `Npc` |
-| `vehicles/` | Defs, procedural meshes (near + merged far LOD), physics (car/bike/boat/heli), manager (collisions, lights, wrecks) |
-| `ai/` | `Traffic` (lane following, signals), `Peds` (routines, reactions, witnesses, wildlife), `Police`, `Emergency` |
-| `combat/` | Weapons, hitscan/explosions/grenades, dynamic props (cones, barrels…) |
-| `missions/` | Mission framework + story + side jobs, random events |
-| `economy/` | Money, shops, dealer, tuning, properties, businesses, relationships |
-| `save/` | Multi-slot persistence (Capacitor Filesystem + localStorage) |
-| `audio/` | Fully procedural WebAudio: engines, sirens, tyres, weather, ambience, SFX, voices, 4 radio stations + exploration/tension/chase music |
-| `camera/` | Third-person rig (walk / drive ×4 views / combat / boat / heli / cinematic), collision, shake |
-| `ui/` | HUD, minimap/map, phone, menus, pause, touch controls with editable layout |
-
-### Performance strategy
-
-* World is 32×32 cells; only cells near the player are built (full detail), a ring beyond is built as a cheap
-  skyline LOD, the rest is unloaded. Cell meshes are merged (≈3 draw calls per cell), built within a per-frame ms budget.
-* Coarse CPU **occlusion probe** hides far cells hidden behind towers; frustum culling per cell.
-* NPC / traffic **simulation LOD**: full AI near the player, 4 Hz / 1 Hz reduced updates farther out, despawn beyond sim radius.
-  Distant humans and vehicles switch to single-mesh LODs; pooled particles, props, lights, markers, audio voices.
-* Textures are generated on demand and swept when unused; geometry of unloaded cells is disposed.
-* **Dynamic resolution** (down to 55 %) holds 30/60 FPS targets; the *AUTO* preset detects the GPU/RAM and
-  can automatically step the preset down if the device cannot keep up.
-
-## Honest status / limitations
-
-* The Android APK could not be compiled in the development sandbox (no Android SDK / network access to Google's
-  repositories) — the project is validated by TypeScript type-checking, a production web build, headless-Chromium
-  playthrough tests (driving every vehicle, all missions' steps, combat, police chases, interiors, save/load,
-  touch input) and the CI workflow that produces the APK.
-* Visuals are a *stylised* low-poly look (PBR materials, dynamic sky, shadows, bloom, reflections, rain/fog),
-  not photoreal — procedural content and a ~1 MB budget are the trade-off. Tune on real hardware with
-  *Settings → Graphics → Show FPS*.
-* Audio is synthesized (no recorded samples), so it sounds retro-electronic rather than studio-quality.
-* Characters use procedural rigs (no motion-captured animation).
+## Créditos de recursos
+Modelos de ejemplo del repositorio de three.js (licencia MIT del repositorio): avatar *Ready Player Me* (`Man.glb`),
+animaciones Mixamo del modelo *Soldier* (solo se usan sus animaciones), *Michelle* (bailarina del bar), *Flamingo* y *Parrot*
+(mirada.com / ro.me), `waternormals.jpg`. Todo lo demás (geometría, texturas, sonido) se genera por código.
