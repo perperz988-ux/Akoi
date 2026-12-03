@@ -1,0 +1,10 @@
+{
+  "appId": "com.shotzper.game",
+  "appName": "Shotzper",
+  "webDir": "dist-shotzper",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#1b1446",
+    "webContentsDebuggingEnabled": false
+  }
+}

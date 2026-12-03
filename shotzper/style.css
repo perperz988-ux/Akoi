@@ -191,3 +191,5 @@ body.touch #board div:nth-of-type(n+4) { display: none; }
 body.touch #feed, body.touch #board:not(.hidden) ~ #feed { top: 62px; right: 12px; left: auto; align-items: flex-end; font-size: 10px; }
 body.touch #feed div:nth-child(n+4) { display: none; }
 body.touch #tReload { right: 176px; bottom: 198px; }
+#tEmote { right: 30px; top: 150px; width: 46px; height: 46px; font-size: 20px; }
+body.touch #tEmote { top: 10px; right: 196px; width: 40px; height: 40px; font-size: 18px; }

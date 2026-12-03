@@ -1,0 +1,40 @@
+name: Build Shotzper APK
+
+on:
+  push:
+    branches: [ main, 'claude/**', 'ccr-**' ]
+    paths: [ 'shotzper/**', 'vite.shotzper.config.ts', '.github/workflows/shotzper-android.yml' ]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Accept Android licenses (SDK is preinstalled on ubuntu-latest)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+      - name: Build Shotzper web bundle
+        run: |
+          npm ci
+          npx vite build --config vite.shotzper.config.ts
+      - name: Create Shotzper Android project
+        run: |
+          rm -rf android
+          cp shotzper/android/capacitor.config.json capacitor.config.json
+          npx cap add android
+          node shotzper/android/setup.mjs
+          npx cap sync android
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk shotzper.apk
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: shotzper-apk
+          path: shotzper.apk
