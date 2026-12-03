@@ -12,7 +12,9 @@
     "typecheck": "tsc --noEmit",
     "android:sync": "npm run build && npx cap sync android",
     "android:add": "npx cap add android",
-    "android:open": "npx cap open android"
+    "android:open": "npx cap open android",
+    "shotzper:dev": "vite --config vite.shotzper.config.ts",
+    "shotzper:build": "vite build --config vite.shotzper.config.ts && node shotzper/singlefile.mjs"
   },
   "dependencies": {
     "@capacitor/android": "6.2.0",
