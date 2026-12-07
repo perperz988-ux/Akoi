@@ -62,6 +62,9 @@ export class Sfx {
   pickup() { this.tone(660, 0.07, 0.15); setTimeout(() => this.tone(990, 0.08, 0.12), 60); }
   splash() { this.burst(800, 0.4, 0.3, 0.6, 'lowpass'); }
   ui() { this.tone(880, 0.05, 0.08, 'triangle'); }
+  ringtone() { [0, 180, 360].forEach((d, i) => setTimeout(() => this.tone(i === 1 ? 784 : 659, 0.15, 0.18, 'sine'), d)); }
+  dialtone() { this.tone(425, 0.9, 0.08, 'sine'); }
+  message() { this.tone(988, 0.06, 0.12, 'sine'); setTimeout(() => this.tone(1319, 0.08, 0.1, 'sine'), 80); }
   shutter() { this.burst(2500, 0.05, 0.25, 3); setTimeout(() => this.tone(1400, 0.03, 0.06, "triangle"), 60); }
   whoosh() { this.burst(600, 0.6, 0.25, 0.5, 'lowpass'); }
 }

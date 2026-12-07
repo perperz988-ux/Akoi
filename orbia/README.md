@@ -32,3 +32,10 @@ npm run build:html # un solo archivo: dist/orbia.html (ábrelo en el teléfono)
 - **Personaje**: cambia tu nombre y usa tus propias **skins** (PNG 64×64 estándar, también 64×32); galería de skins,
   cámara en primera persona, tercera persona y vista frontal.
 - Guardado automático de mundos en el dispositivo.
+
+## Teléfono, partida local y países
+- **Chats** (estilo app de mensajería): grupo de la partida, mensajes privados y Orbi, el asistente del juego.
+- **Teléfono**: llamadas de voz y videollamadas (ves lo que ve tu amigo en su juego) entre jugadores de la partida local.
+- **Partida local**: Pausa → 👥 Partida local → Invitar. Tu amigo, en la misma Wi-Fi, abre *Unirse a partida local*, pega el código y te devuelve su respuesta. Conexión directa entre teléfonos (WebRTC), sin servidores.
+- **Países**: dibuja fronteras en el mapa, ponles nombre, capital, color y escudo. Se ven en el mapa y en el mundo, y el HUD avisa al cruzarlas.
+- **Nombre del planeta**: al crear el mundo (🎲 sugiere uno) o en la app Países → Renombrar.

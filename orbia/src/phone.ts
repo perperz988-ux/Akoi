@@ -7,6 +7,10 @@ import { SEA_R, DAY_LENGTH } from './config';
 import { Biome, BIOME_NAMES, M, groundColor, hexTo, Surface } from './terrain';
 import { U } from './render';
 import { $, toast, show, hide } from './ui';
+import { net } from './net';
+import { Country, COUNTRY_COLORS, EMBLEMS, centroid, areaM2, fmtArea, perimeter, isSimple, circlePts, containsDir } from './countries';
+
+const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 // ------------------------------------------------------------------ game calendar
 const WEEK = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
@@ -88,7 +92,7 @@ const ZOOMS = [40, 100, 250, 600, 1400, 2250]; // view radius in metres (the pla
 interface Pin { name: string; pos: THREE.Vector3; kind: 'home' | 'photo' | 'saved' | 'dest' | 'search'; photo?: string; }
 interface SavedPin { name: string; p: number[]; }
 
-type App = 'home' | 'maps' | 'photos' | 'clock' | 'viewer';
+type App = 'home' | 'maps' | 'photos' | 'clock' | 'viewer' | 'chats' | 'thread' | 'calls' | 'countries' | 'found';
 
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
 
@@ -109,6 +113,8 @@ export class Phone {
   private photos: Photo[] = [];
   private job = 0;
   private wallpaper: string | null = null;
+  private draw: number[][] | null = null;      // border being drawn on the map
+  private editing: Country | null = null;       // country being founded / edited
 
   constructor(private g: Game) {
     $('phClose').addEventListener('click', () => this.close());
@@ -163,6 +169,29 @@ export class Phone {
     else if (app === 'maps') this.maps(body);
     else if (app === 'photos') this.gallery(body);
     else if (app === 'clock') this.clock(body);
+    else if (app === 'chats') this.g.social.renderList(body, k => this.openThread(k));
+    else if (app === 'calls') this.g.social.renderCalls(body);
+    else if (app === 'countries') this.countriesApp(body);
+    else if (app === 'found') this.foundForm(body);
+  }
+
+  private openThread(k: string) {
+    this.app = 'thread'; this.job++;
+    const body = $('phBody'); body.className = 'ph-body app-thread';
+    this.g.social.renderThread(body, k, () => this.openApp('chats'));
+  }
+
+  /** Opens a chat directly (e.g. from a notification). */
+  openChat(k: string) { this.open('chats'); this.openThread(k); }
+
+  /** Re-renders an app if it is on screen (after network updates). */
+  refreshIf(app: App) { if (this.isOpen && this.app === app) this.openApp(app); }
+
+  /** Unread-message badge on the home screen icon. */
+  badge() {
+    const n = this.g.social?.totalUnread() ?? 0;
+    const b = document.getElementById('bdgChats'); if (b) { b.textContent = String(n); b.style.display = n ? '' : 'none'; }
+    if (this.isOpen && (this.app === 'chats')) this.openApp('chats');
   }
 
   // ------------------------------------------------------------------ home screen
@@ -173,13 +202,17 @@ export class Phone {
     body.innerHTML = `<div class="ph-wall" style="${bg}"></div>
       <div class="ph-homegrid">
         <div class="ph-widget"><div class="hw-time" id="hwTime">${hhmm(d)}</div><div id="hwDate">${dateLong(d)}</div>
-          <div class="hw-loc">📍 ${BIOME_NAMES[s.biome]} · ${this.g.meta.name}</div>
+          <div class="hw-loc">📍 ${BIOME_NAMES[s.biome]} · 🪐 ${esc(this.g.planetName())}${(() => { const c = this.g.countries.at(p.pos); return c ? ` · ${c.emblem} ${esc(c.name)}` : ''; })()}</div>
+          ${net.active ? `<div class="hw-loc">👥 Partida local · ${net.peers().length + 1} jugadores</div>` : ''}
           ${this.nav ? `<div class="hw-loc">🧭 Ruta a ${this.nav.name}</div>` : ''}</div>
         <div class="ph-apps">
           <button data-app="maps"><i class="ic ic-maps"><svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7z" fill="#fff"/><circle cx="12" cy="9" r="2.6" fill="#e2443a"/></svg></i>Mapas</button>
           <button data-app="camera"><i class="ic ic-cam"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="3" fill="#fff"/><path d="M8 7l1.5-3h5L16 7z" fill="#fff"/><circle cx="12" cy="13.5" r="4" fill="#333"/><circle cx="12" cy="13.5" r="2.2" fill="#6aa8ff"/></svg></i>Cámara</button>
           <button data-app="photos"><i class="ic ic-photos"><svg viewBox="0 0 24 24"><path d="M12 3a5 5 0 0 1 0 9z" fill="#f4b400"/><path d="M21 12a5 5 0 0 1-9 0z" fill="#0f9d58"/><path d="M12 21a5 5 0 0 1 0-9z" fill="#4285f4"/><path d="M3 12a5 5 0 0 1 9 0z" fill="#db4437"/></svg></i>Fotos</button>
           <button data-app="clock"><i class="ic ic-clock"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#fff"/><path d="M12 6v6l4 2" stroke="#222" stroke-width="2" fill="none" stroke-linecap="round"/></svg></i>Reloj</button>
+          <button data-app="chats"><i class="ic ic-chat"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.6-1.2A9 9 0 1 0 12 3z" fill="#fff"/><path d="M8.6 7.8c.3-.6.6-.6.9-.6h.6c.2 0 .4 0 .6.5l.8 1.9c.1.2.1.4 0 .6l-.5.7c-.1.2-.2.3 0 .6a6.6 6.6 0 0 0 3 2.6c.3.1.5.1.6-.1l.8-.9c.2-.2.3-.2.6-.1l1.8.9c.3.1.4.2.4.4 0 .5-.2 1.4-1 1.8-.7.4-1.6.6-3.6-.3a10 10 0 0 1-4.4-4.2c-.8-1.4-.6-2.9-.6-3.7z" fill="#25a85a"/></svg><b class="bdg" id="bdgChats" style="display:none">0</b></i>Chats</button>
+          <button data-app="calls"><i class="ic ic-calls"><svg viewBox="0 0 24 24"><path d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z" fill="#fff"/></svg></i>Teléfono</button>
+          <button data-app="countries"><i class="ic ic-flag"><svg viewBox="0 0 24 24"><path d="M5 21V4" stroke="#fff" stroke-width="2" stroke-linecap="round"/><path d="M6 4h12l-2.5 4L18 12H6z" fill="#fff"/></svg></i>Países</button>
         </div>
       </div>`;
     body.querySelectorAll<HTMLElement>('[data-app]').forEach(b => b.addEventListener('click', () => {
@@ -187,6 +220,7 @@ export class Phone {
       const a = b.dataset.app!;
       if (a === 'camera') this.cameraOn(); else this.openApp(a as App);
     }));
+    this.badge();
   }
 
   // ------------------------------------------------------------------ clock & calendar
@@ -206,7 +240,7 @@ export class Phone {
           <div class="clk-info">
             <div>☀️ Amanecer ≈ 06:00 · 🌙 Anochecer ≈ 18:00</div>
             <div>📅 Día ${d.day} en este mundo</div>
-            <div>⏱ 1 día de Orbia = ${Math.round(DAY_LENGTH / 60)} min reales</div>
+            <div>⏱ 1 día en ${esc(this.g.planetName())} = ${Math.round(DAY_LENGTH / 60)} min reales</div>
             <div>🌍 La hora depende de tu longitud: al otro lado del planeta es de noche</div>
             <div style="opacity:.6">Hora real del dispositivo: ${real.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
           </div>
@@ -345,7 +379,25 @@ export class Phone {
       <div class="mp-sheet hidden" id="mpSheet"></div>
       <div class="mp-list hidden" id="mpList"></div>
       <div class="mp-busy" id="mpBusy"></div>
+      ${this.draw ? `<div class="mp-draw"><span id="mdInfo">Toca el mapa para marcar la frontera</span><button id="mdUndo">↶</button><button id="mdCircle" title="Zona alrededor de mí">◯ Aquí</button><button id="mdOk" class="go">✓ Listo</button><button id="mdX">✕</button></div>` : ''}
     </div>`;
+    if (this.draw) {
+      $('mpQ').parentElement!.style.display = 'none';
+      $('mdUndo').onclick = () => { this.draw!.pop(); this.drawInfo(); this.drawOverlay(); };
+      $('mdX').onclick = () => { this.draw = null; this.editing = null; this.openApp('countries'); };
+      $('mdCircle').onclick = () => { this.draw = circlePts(this.g.player.pos, 120); this.drawInfo(); this.renderMap(); };
+      $('mdOk').onclick = () => {
+        const d = this.draw!;
+        if (d.length < 3) { toast('Marca al menos 3 puntos'); return; }
+        const test: Country = { id: '', name: '', color: '', emblem: '', pts: d, founded: '', by: '' };
+        if (!isSimple(test)) { toast('La frontera se cruza consigo misma: deshaz algún punto'); return; }
+        if (areaM2(test) > 2 * Math.PI * SEA_R * SEA_R * 0.9) { toast('Ese país es demasiado grande'); return; }
+        if (this.editing) this.editing.pts = d;
+        else this.editing = { id: Date.now().toString(36), name: '', color: COUNTRY_COLORS[this.g.countries.list.length % COUNTRY_COLORS.length], emblem: EMBLEMS[this.g.countries.list.length % EMBLEMS.length], pts: d, founded: '', by: this.g.myName() };
+        this.draw = null; this.openApp('found');
+      };
+      setTimeout(() => this.drawInfo(), 0);
+    }
     if (this.follow) this.center.copy(this.g.player.pos).normalize();
     const cv = $<HTMLCanvasElement>('mpC'), ov = $<HTMLCanvasElement>('mpO');
     const box = cv.parentElement!;
@@ -383,12 +435,15 @@ export class Phone {
       down = null;
       const hit = this.unproject(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
       if (!hit) return;
+      if (this.draw) { this.draw.push(hit.toArray().map(x => +x.toFixed(6))); this.drawInfo(); this.drawOverlay(); this.g.sfx.ui(); return; }
+      // tapping inside a country shows it
+      const inC = [...this.g.countries.list].reverse().find(c => containsDir(c, hit));
       // tapping near an existing pin selects it
       const near = this.pins().map(p => ({ p, d: this.project(p.pos, rect.width, rect.height) })).filter(x => x.d && Math.hypot(x.d[0] - (e.clientX - rect.left), x.d[1] - (e.clientY - rect.top)) < 22);
       if (near[0]) this.select(near[0].p);
       else {
         const r = hit.clone(), t = this.g.world.terrain.surface(r.x, r.y, r.z);
-        this.select({ name: BIOME_NAMES[t.biome], pos: r.multiplyScalar(SEA_R + Math.max(0, t.h) + 2), kind: 'search' });
+        this.select({ name: BIOME_NAMES[t.biome] + (inC ? ` · ${inC.emblem} ${inC.name}` : ''), pos: r.multiplyScalar(SEA_R + Math.max(0, t.h) + 2), kind: 'search' });
       }
     });
     this.photos = await listPhotos(this.worldId);
@@ -396,6 +451,123 @@ export class Phone {
   }
 
   private viewR() { return ZOOMS[this.zoom]; }
+
+  private drawInfo() {
+    const el = document.getElementById('mdInfo'); if (!el || !this.draw) return;
+    const n = this.draw.length;
+    if (n < 3) { el.textContent = n ? `${n} punto${n > 1 ? 's' : ''} · marca al menos 3` : 'Toca el mapa para marcar la frontera'; return; }
+    const c: Country = { id: '', name: '', color: '', emblem: '', pts: this.draw, founded: '', by: '' };
+    el.textContent = `${n} puntos · ${fmtArea(areaM2(c))}`;
+  }
+
+  /** Traces a polygon along great circles; returns false if part of it is hidden. */
+  private tracePoly(g: CanvasRenderingContext2D, pts: number[][], W: number, H: number, close: boolean) {
+    const A = new THREE.Vector3(), B = new THREE.Vector3(), axis = new THREE.Vector3();
+    let started = false;
+    const n = close ? pts.length : pts.length - 1;
+    for (let i = 0; i < n; i++) {
+      A.fromArray(pts[i]).normalize(); B.fromArray(pts[(i + 1) % pts.length]).normalize();
+      const ang = A.angleTo(B); axis.crossVectors(A, B).normalize();
+      const steps = Math.max(1, Math.ceil(ang * SEA_R / 25));
+      for (let s = 0; s <= steps; s++) {
+        const d = ang < 1e-6 ? A.clone() : A.clone().applyAxisAngle(axis, ang * s / steps);
+        const pt = this.project(d, W, H);
+        if (!pt) { started = false; continue; }
+        if (!started) { g.moveTo(pt[0], pt[1]); started = true; } else g.lineTo(pt[0], pt[1]);
+      }
+    }
+    if (close) g.closePath();
+  }
+
+  private drawCountries(g: CanvasRenderingContext2D, W: number, H: number) {
+    for (const c of this.g.countries.list) {
+      g.beginPath(); this.tracePoly(g, c.pts, W, H, true);
+      g.globalAlpha = this.layer === 'map' ? 0.22 : 0.3; g.fillStyle = c.color; g.fill();
+      g.globalAlpha = 1; g.lineWidth = 2.5; g.strokeStyle = c.color; g.setLineDash([7, 4]); g.stroke(); g.setLineDash([]);
+      const cp = this.project(centroid(c), W, H);
+      if (cp) {
+        g.font = 'bold 13px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        const label = `${c.emblem} ${c.name}`;
+        g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.85)'; g.strokeText(label, cp[0], cp[1]);
+        g.fillStyle = '#222'; g.fillText(label, cp[0], cp[1]);
+      }
+    }
+    if (this.draw && this.draw.length) {
+      g.beginPath(); this.tracePoly(g, this.draw, W, H, this.draw.length > 2);
+      g.globalAlpha = 0.25; g.fillStyle = '#ff9800'; if (this.draw.length > 2) g.fill(); g.globalAlpha = 1;
+      g.strokeStyle = '#ff6d00'; g.lineWidth = 3; g.stroke();
+      for (const p of this.draw) { const pt = this.project(v1.fromArray(p), W, H); if (pt) { g.fillStyle = '#fff'; g.strokeStyle = '#ff6d00'; g.lineWidth = 2; g.beginPath(); g.arc(pt[0], pt[1], 5, 0, 7); g.fill(); g.stroke(); } }
+    }
+  }
+
+  // ------------------------------------------------------------------ countries app
+  private countriesApp(body: HTMLElement) {
+    const list = this.g.countries.list;
+    const here = this.g.countries.at(this.g.player.pos);
+    body.innerHTML = `<div class="ph-head">Países</div>
+      <div class="ct">
+        <div class="ct-planet"><span>🪐</span><div><small>Tu planeta</small><b id="ctPlanet">${esc(this.g.planetName())}</b></div><button id="ctRen">✏ Renombrar</button></div>
+        <div id="ctRenBox" class="hidden ct-ren"><input id="ctPlanetIn" maxlength="28" value="${esc(this.g.planetName())}"/><button id="ctPlanetOk">Guardar</button></div>
+        <div class="hint" style="color:#556;margin:6px 2px">${here ? `Estás en <b>${here.emblem} ${esc(here.name)}</b>.` : 'Estás en territorio libre.'} ${net.active ? 'Los países se comparten con tu partida local.' : ''}</div>
+        <button class="ct-new" id="ctNew">＋ Fundar un país</button>
+        ${list.map(c => `<div class="ct-item"><span class="flag" style="background:${c.color}">${c.emblem}</span>
+          <div class="ct-mid"><b>${esc(c.name)}</b><small>${fmtArea(areaM2(c))} · frontera ${(perimeter(c) / 1000).toFixed(2)} km · fundado ${esc(c.founded)}${c.by ? ' por ' + esc(c.by) : ''}${c.capital ? ' · capital ' + esc(c.capital) : ''}</small></div>
+          <button data-go="${c.id}" title="Ver en el mapa">🗺</button><button data-ed="${c.id}" title="Editar">✏</button><button data-del="${c.id}" title="Borrar">🗑</button></div>`).join('') || '<div class="hint" style="color:#778;padding:14px 4px">Aún no hay países en este planeta. Funda el primero: dibuja su frontera en el mapa y elige nombre, color y escudo.</div>'}
+      </div>`;
+    $('ctRen').onclick = () => $('ctRenBox').classList.toggle('hidden');
+    const pin = $<HTMLInputElement>('ctPlanetIn'); pin.addEventListener('keydown', e => e.stopPropagation());
+    $('ctPlanetOk').onclick = () => { this.g.renamePlanet(pin.value); toast(`🪐 Tu planeta se llama ${this.g.planetName()}`); this.openApp('countries'); };
+    $('ctNew').onclick = () => { this.editing = null; this.draw = []; this.layer = 'map'; this.follow = true; this.zoom = 3; this.sel = null; this.openApp('maps'); toast('Toca el mapa para marcar la frontera, o “◯ Aquí” para la zona que te rodea'); };
+    body.querySelectorAll<HTMLElement>('[data-go]').forEach(b => b.onclick = () => {
+      const c = list.find(x => x.id === b.dataset.go)!; const cen = centroid(c);
+      this.sel = null; this.follow = false; this.center.copy(cen); this.layer = 'map';
+      const rad = Math.max(...c.pts.map(p => v1.fromArray(p).angleTo(cen))) * SEA_R;
+      this.zoom = ZOOMS.findIndex(z => z > rad * 1.3); if (this.zoom < 0) this.zoom = ZOOMS.length - 1;
+      this.openApp('maps');
+    });
+    body.querySelectorAll<HTMLElement>('[data-ed]').forEach(b => b.onclick = () => { this.editing = list.find(x => x.id === b.dataset.ed)!; this.openApp('found'); });
+    body.querySelectorAll<HTMLElement>('[data-del]').forEach(b => {
+      let armed = 0;
+      b.onclick = () => {
+        if (Date.now() - armed > 2500) { armed = Date.now(); b.textContent = '¿Seguro?'; return; }
+        this.g.countries.remove(b.dataset.del!, this.g.world.terrain); this.openApp('countries');
+      };
+    });
+  }
+
+  /** Name / colour / emblem form after drawing a border (or to edit a country). */
+  private foundForm(body: HTMLElement) {
+    const c = this.editing; if (!c) { this.openApp('countries'); return; }
+    const isNew = !this.g.countries.list.includes(c);
+    const sugg = ['República de', 'Reino de', 'Imperio de', 'Federación de', 'Islas de', 'Gran'][Math.floor(Math.random() * 6)];
+    body.innerHTML = `<div class="ph-head">${isNew ? 'Fundar un país' : 'Editar país'}</div>
+      <div class="ct">
+        <div class="ct-prev"><span class="flag big" id="fPrev" style="background:${c.color}">${c.emblem}</span><div><b id="fPrevN">${esc(c.name || 'Nuevo país')}</b><small>${fmtArea(areaM2(c))} · ${c.pts.length} vértices</small></div></div>
+        <label class="f">Nombre del país</label><input id="fName" maxlength="32" placeholder="${sugg} …" value="${esc(c.name)}"/>
+        <label class="f">Capital (opcional)</label><input id="fCap" maxlength="32" placeholder="Ciudad capital" value="${esc(c.capital ?? '')}"/>
+        <label class="f">Color de la bandera</label><div class="sw">${COUNTRY_COLORS.map(col => `<button data-col="${col}" class="${col === c.color ? 'on' : ''}" style="background:${col}"></button>`).join('')}</div>
+        <label class="f">Escudo</label><div class="em">${EMBLEMS.map(e => `<button data-em="${e}" class="${e === c.emblem ? 'on' : ''}">${e}</button>`).join('')}</div>
+        <div class="ct-actions"><button id="fRedraw">✏ Redibujar frontera</button><button id="fOk" class="go">${isNew ? '🏳 Fundar país' : 'Guardar cambios'}</button><button id="fX">Cancelar</button></div>
+      </div>`;
+    const nm = $<HTMLInputElement>('fName'), cap = $<HTMLInputElement>('fCap');
+    for (const i of [nm, cap]) i.addEventListener('keydown', e => e.stopPropagation());
+    nm.addEventListener('input', () => { $('fPrevN').textContent = nm.value || 'Nuevo país'; });
+    body.querySelectorAll<HTMLElement>('[data-col]').forEach(b => b.onclick = () => { c.color = b.dataset.col!; $('fPrev').style.background = c.color; body.querySelectorAll('[data-col]').forEach(x => x.classList.toggle('on', x === b)); });
+    body.querySelectorAll<HTMLElement>('[data-em]').forEach(b => b.onclick = () => { c.emblem = b.dataset.em!; $('fPrev').textContent = c.emblem; body.querySelectorAll('[data-em]').forEach(x => x.classList.toggle('on', x === b)); });
+    $('fRedraw').onclick = () => { c.name = nm.value.trim(); c.capital = cap.value.trim() || undefined; this.draw = c.pts.slice(); this.center.copy(centroid(c)); this.follow = false; this.openApp('maps'); };
+    $('fX').onclick = () => { this.editing = null; this.openApp('countries'); };
+    $('fOk').onclick = () => {
+      const name = nm.value.trim(); if (!name) { toast('Ponle un nombre a tu país'); nm.focus(); return; }
+      c.name = name.slice(0, 32); c.capital = cap.value.trim().slice(0, 32) || undefined;
+      const t = this.g.world.terrain;
+      if (isNew) {
+        const d = this.date(); c.founded = `${d.dom}/${d.month + 1}/año ${d.year}`;
+        this.g.countries.add(c, t); toast(`${c.emblem} ¡Has fundado ${c.name}!`); this.g.sfx.pickup();
+      } else { this.g.countries.update(t); toast('País actualizado'); }
+      this.g.save();
+      this.editing = null; this.openApp('countries');
+    };
+  }
 
   /** Moves the map centre by small angles along the local east/north axes. */
   private rotateCenter(ax: number, ay: number, globe: boolean) {
@@ -553,7 +725,7 @@ export class Phone {
     this.drawOverlay();
     // scale bar
     const sc = $('mpScale');
-    if (layer === 'globe') sc.textContent = 'Planeta Orbia · ' + (2 * Math.PI * SEA_R / 1000).toFixed(1) + ' km de circunferencia';
+    if (layer === 'globe') sc.textContent = 'Planeta ' + this.g.planetName() + ' · ' + (2 * Math.PI * SEA_R / 1000).toFixed(1) + ' km de circunferencia';
     else { const mPer = R / S; const nice = [10, 20, 50, 100, 200, 500, 1000].find(v => v / mPer > 60) ?? 1000; sc.innerHTML = `<i style="width:${nice / mPer}px"></i>${nice >= 1000 ? nice / 1000 + ' km' : nice + ' m'}`; }
   }
 
@@ -564,6 +736,7 @@ export class Phone {
     const g = ov.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     const p = this.g.player;
+    this.drawCountries(g, W, H);
     // route (great circle) to the destination
     if (this.nav) {
       const a = p.pos.clone().normalize(), b = this.nav.pos.clone().normalize();

@@ -3,6 +3,7 @@ import { buildDOM, $, show, hide, toast } from './ui';
 import { Game, DEFAULT_SETTINGS, Settings, WorldMeta, Mode } from './game';
 import { hashString } from './noise';
 import { deleteWorldPhotos } from './phone';
+import { net, copyText, shareText, Msg } from './net';
 import { currentSkinURL, skinPreview, skinLibrary, saveSkinLibrary, selectedSkinId, normalizeSkin, playerName } from './skin';
 
 buildDOM($('app'));
@@ -98,14 +99,18 @@ $('wImpGo').addEventListener('click', () => {
 // ---------------- title
 $('tPlay').addEventListener('click', () => { game.sfx.unlock(); renderWorlds(); show('worlds'); });
 $('tSettings').addEventListener('click', () => openSettings());
-$('wNew').addEventListener('click', () => { hide('worlds'); show('newworld'); });
+const PN1 = ['Ter', 'Aur', 'Ked', 'Zan', 'Mir', 'Vel', 'Or', 'Nov', 'Sol', 'Lum', 'Kai', 'Ery', 'Tal', 'Xen', 'Ny', 'Gal'];
+const PN2 = ['ania', 'elia', 'ora', 'ion', 'is', 'eth', 'ara', 'ume', 'oria', 'anthe', 'ix', 'oa', 'enor', 'ys'];
+const planetIdea = () => PN1[Math.random() * PN1.length | 0] + PN2[Math.random() * PN2.length | 0] + (Math.random() < 0.25 ? ' ' + ['Prime', 'II', 'Nova', 'Azul', 'Verde'][Math.random() * 5 | 0] : '');
+$('nwDice').addEventListener('click', () => { ($('nwName') as HTMLInputElement).value = planetIdea(); });
+$('wNew').addEventListener('click', () => { hide('worlds'); ($('nwName') as HTMLInputElement).value = planetIdea(); show('newworld'); });
 let nwMode: Mode = 'survival';
 $('nwMode').querySelectorAll<HTMLElement>('button').forEach(b => b.addEventListener('click', () => {
   nwMode = b.dataset.m as Mode;
   $('nwMode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
 }));
 $('nwGo').addEventListener('click', () => {
-  const name = ($('nwName') as HTMLInputElement).value.trim() || 'Mi planeta';
+  const name = ($('nwName') as HTMLInputElement).value.trim() || planetIdea();
   const sTxt = ($('nwSeed') as HTMLInputElement).value.trim();
   const seed = sTxt ? (/^\d+$/.test(sTxt) ? +sTxt % 2147483647 : hashString(sTxt) % 2147483647) : Math.floor(Math.random() * 999999);
   const w: WorldMeta = { id: Date.now().toString(36), name, seed, mode: nwMode, created: Date.now(), played: Date.now() };
@@ -189,7 +194,65 @@ $('bInv').addEventListener('click', () => game.openInventory());
 $('bMod').addEventListener('click', () => game.openMod());
 $('pResume').addEventListener('click', () => { hide('pause'); game.closeOverlay(); });
 $('pSettings').addEventListener('click', () => openSettings());
-$('pSave').addEventListener('click', () => { if (game.save()) toast('💾 Mundo guardado'); });
+$('pSave').addEventListener('click', () => { if (game.meta.remote) toast('En una partida local el mundo lo guarda el anfitrión'); else if (game.save()) toast('💾 Mundo guardado'); });
+
+// ---------------- local multiplayer: host
+function renderLan() {
+  const ps = net.peers();
+  $('lanPlayers').innerHTML = net.role === 'guest'
+    ? `<div class="hint">Estás en la partida de <b>${esc(net.names.get('h') ?? 'tu amigo')}</b>. Solo el anfitrión puede invitar.</div>`
+    : `<div class="lanrow"><b>👑 ${esc(game.myName())}</b><small>tú (anfitrión)</small></div>` + ps.map(id => `<div class="lanrow"><b>${esc(net.names.get(id) ?? id)}</b><small>conectado</small><button data-kick="${id}">Expulsar</button></div>`).join('');
+  $('lanPlayers').querySelectorAll<HTMLElement>('[data-kick]').forEach(b => b.onclick = () => { net.kick(b.dataset.kick!); setTimeout(renderLan, 500); });
+  $('lanInvite').style.display = net.role === 'guest' ? 'none' : '';
+}
+$('pLan').addEventListener('click', () => { hide('pause'); hide('lanBox'); $('lanStatus').textContent = ''; renderLan(); show('lan'); });
+$('lanInvite').addEventListener('click', async () => {
+  if (net.role === 'off') game.openToLan();
+  $('lanStatus').textContent = 'Creando invitación…';
+  try {
+    const code = await net.invite();
+    ($('lanCode') as HTMLTextAreaElement).value = code; ($('lanAns') as HTMLTextAreaElement).value = '';
+    show('lanBox'); $('lanStatus').textContent = 'Envía el código a tu amigo y espera su respuesta.';
+  } catch (e) { $('lanStatus').textContent = '⚠ No se pudo crear la invitación: ' + (e as Error).message; }
+});
+$('lanCopy').addEventListener('click', async () => toast(await copyText(($('lanCode') as HTMLTextAreaElement).value, $('lanCode') as HTMLTextAreaElement) ? '📋 Código copiado' : 'Selecciona el texto y cópialo'));
+$('lanShare').addEventListener('click', async () => { if (!await shareText(($('lanCode') as HTMLTextAreaElement).value)) toast(await copyText(($('lanCode') as HTMLTextAreaElement).value) ? '📋 Copiado: pégalo en tu app de mensajes' : 'Copia el texto a mano'); });
+$('lanOk').addEventListener('click', async () => {
+  try {
+    await net.accept(($('lanAns') as HTMLTextAreaElement).value);
+    $('lanStatus').textContent = 'Conectando…'; hide('lanBox');
+    const t0 = Date.now();
+    const iv = setInterval(() => {
+      if (net.peers().length && net.peers().some(id => game.remotes.has(id))) { clearInterval(iv); $('lanStatus').textContent = '✅ ¡Conectado!'; renderLan(); }
+      else if (Date.now() - t0 > 20000) { clearInterval(iv); $('lanStatus').textContent = '⚠ No se pudo conectar. ¿Estáis en la misma Wi-Fi? Prueba otra invitación.'; }
+    }, 400);
+  } catch (e) { $('lanStatus').textContent = '⚠ ' + (e as Error).message; }
+});
+for (const id of ['lanCode', 'lanAns', 'joinCode', 'joinAns']) $(id).addEventListener('keydown', e => e.stopPropagation());
+
+// ---------------- local multiplayer: guest
+$('tJoin').addEventListener('click', () => { game.sfx.unlock(); hide('joinBox'); $('joinStatus').textContent = ''; ($('joinCode') as HTMLTextAreaElement).value = ''; show('join'); });
+$('joinGo').addEventListener('click', async () => {
+  $('joinStatus').textContent = 'Leyendo invitación…';
+  try {
+    const ans = await net.join(($('joinCode') as HTMLTextAreaElement).value);
+    ($('joinAns') as HTMLTextAreaElement).value = ans; show('joinBox');
+    $('joinStatus').textContent = '⏳ Envía la respuesta a tu amigo. Cuando la pegue, entrarás automáticamente en su planeta.';
+  } catch (e) { $('joinStatus').textContent = '⚠ ' + (e as Error).message; }
+});
+$('joinCopy').addEventListener('click', async () => toast(await copyText(($('joinAns') as HTMLTextAreaElement).value, $('joinAns') as HTMLTextAreaElement) ? '📋 Respuesta copiada' : 'Selecciona el texto y cópialo'));
+$('joinShare').addEventListener('click', async () => { if (!await shareText(($('joinAns') as HTMLTextAreaElement).value)) toast(await copyText(($('joinAns') as HTMLTextAreaElement).value) ? '📋 Copiado: pégalo en tu app de mensajes' : 'Copia el texto a mano'); });
+game.onWorldOffer = (m: Msg) => {
+  hide('join');
+  const w: WorldMeta = { id: 'net-' + Date.now().toString(36), name: String(m.meta?.name ?? 'Planeta'), seed: +m.meta?.seed || 1, mode: m.meta?.mode === 'creative' ? 'creative' : 'survival', created: Date.now(), played: Date.now(), remote: true };
+  const pos = Array.isArray(m.spawn) ? [m.spawn[0] + 3, m.spawn[1], m.spawn[2] + 3] : m.home;
+  const saved = { ops: m.ops, spawn: m.home, pos, time: m.time, countries: m.countries, inv: w.mode === 'creative' ? [8, 1, 2, 3, 5, 7, 6, 135, 140].map(id => ({ id, n: id === 140 ? 1 : 99 })) : [null, null, null, null, null, null, null, null, { id: 140, n: 1 }], torches: m.torches, mobs: [] };
+  launch(w, saved);
+};
+game.onKicked = (why: string) => {
+  for (const id of ['pause', 'inv', 'mod', 'lan', 'phone', 'death']) hide(id);
+  hide('hud'); game.stop(); show('title'); toast('👥 ' + why);
+};
 $('pHelp').addEventListener('click', () => show('help'));
 $('pMode').querySelectorAll<HTMLElement>('button').forEach(b => b.addEventListener('click', () => {
   game.meta.mode = b.dataset.m as Mode;
@@ -202,10 +265,10 @@ $('dRespawn').addEventListener('click', () => game.respawn());
 $('dQuit').addEventListener('click', () => { hide('death'); hide('hud'); game.stop(); show('title'); });
 
 // panels that resume the game when closed
-for (const id of ['inv', 'mod', 'pause']) {
+for (const id of ['inv', 'mod', 'pause', 'lan']) {
   const el = $(id);
   new MutationObserver(() => {
-    if (el.classList.contains('hidden') && game.running && ['inv', 'mod', 'pause', 'death'].every(x => $(x).classList.contains('hidden'))) game.closeOverlay();
+    if (el.classList.contains('hidden') && game.running && ['inv', 'mod', 'pause', 'death', 'lan', 'phone'].every(x => $(x).classList.contains('hidden'))) game.closeOverlay();
   }).observe(el, { attributes: true, attributeFilter: ['class'] });
 }
 

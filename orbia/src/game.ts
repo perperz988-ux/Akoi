@@ -17,10 +17,16 @@ import { Shadows, caster } from './shadows';
 import { $, slotHTML, toast, show, hide } from './ui';
 import { itemIcon } from './textures';
 import { Phone, gameDate, hhmm, timeForHour } from './phone';
+import { net, Msg } from './net';
+import { Social } from './chat';
+import { Countries, Country } from './countries';
 import { buildAvatar, buildFPArm, animateAvatar, loadSkinTexture, currentSkinURL, Avatar, nameTag, playerName } from './skin';
 
 export type Mode = 'survival' | 'creative';
-export interface WorldMeta { id: string; name: string; seed: number; mode: Mode; created: number; played: number; }
+export interface WorldMeta { id: string; name: string; seed: number; mode: Mode; created: number; played: number; remote?: boolean; }
+
+/** Another player in a local game. */
+interface Remote { id: string; name: string; avatar: Avatar | null; tex: THREE.Texture | null; tag: THREE.Sprite | null; pos: THREE.Vector3; target: THREE.Vector3; fwd: THREE.Vector3; pitch: number; flying: boolean; swing: number; walk: number; seen: number; }
 export interface Settings { rd: number; q: number; sens: number; fov: number; vol: number; grass: boolean; fps: boolean; sh: boolean; }
 
 export const DEFAULT_SETTINGS: Settings = { rd: 80, q: 1, sens: 1, fov: 75, vol: 0.7, grass: true, fps: false, sh: true };
@@ -72,6 +78,13 @@ export class Game {
   private brush: THREE.Mesh;
   hand = new THREE.Group();
   phone!: Phone;
+  social!: Social;
+  countries = new Countries();
+  remotes = new Map<string, Remote>();
+  private skins = new Map<string, { name: string; skin: string }>();
+  private netT = 0; private timeT = 0; private countryT = 0; private lastCountry: string | null | undefined = undefined;
+  onWorldOffer: ((m: Msg) => void) | null = null;
+  onKicked: ((why: string) => void) | null = null;
   photoMode = false;
   private fpArm: THREE.Group | null = null;
   private avatar!: Avatar;
@@ -123,6 +136,13 @@ export class Game {
     this.bindHUD();
     this.inv.onChange = () => { this.ensurePhone(); this.renderHotbar(); };
     this.phone = new Phone(this);
+    this.social = new Social(this);
+    this.social.onUnread = () => this.phone.badge();
+    this.scene.add(this.countries.group);
+    this.countries.onChange = () => { if (net.active) net.send({ t: 'countries', list: this.countries.list }); };
+    net.onMsg = m => this.onNet(m);
+    net.onPeers = () => this.phone.badge();
+    net.onClosed = why => { if (this.running) this.onKicked?.(why); };
   }
 
   /** Loads a 64×64 skin and rebuilds the character + first-person arm. */
@@ -207,6 +227,7 @@ export class Game {
       if (saved.mod) Object.assign(this.mod, saved.mod);
       for (const t of saved.torches ?? []) this.addTorch(t[0], t[1], t[2]);
       this.pendingMobs = saved.mobs ?? [];
+      this.countries.load(saved.countries, this.world.terrain);
     } else {
       progress(0.5, 'Buscando un lugar para aterrizar…');
       await tick();
@@ -229,14 +250,17 @@ export class Game {
       progress(0.6 + 0.4 * (1 - this.queue.length / total), 'Generando terreno cercano…');
       await tick();
     }
+    if (!saved) this.countries.load([], this.world.terrain);
+    this.lastCountry = undefined;
     // settle on the ground
     this.dropToGround();
     if (this.pendingMobs) { this.mobs.load(this.pendingMobs); this.pendingMobs = null; }
     this.applyMode();
     this.renderHotbar();
+    for (const [id, me] of this.skins) if (id !== net.myId && !this.remotes.has(id)) this.addRemote(id, me.name, me.skin);
     this.running = true; this.paused = false;
     this.lastFrame = performance.now();
-    setTimeout(() => toast(`¡Hola, ${playerName()}! Bienvenido a ${meta.name}`), 400);
+    setTimeout(() => toast(meta.remote ? `👥 Te uniste a ${meta.name}` : `¡Hola, ${playerName()}! Bienvenido a ${meta.name}`), 400);
     requestAnimationFrame(t => this.frame(t));
   }
 
@@ -326,8 +350,12 @@ export class Game {
 
   stop() {
     this.phone.cameraOff(false); this.phone.nav = null; hide('phone'); $('nav').classList.add('hidden');
-    this.running = false;
+    this.social.hangup(true);
     this.save();
+    this.running = false;
+    if (net.active) net.close();
+    for (const id of [...this.remotes.keys()]) this.removeRemote(id);
+    this.skins.clear();
     for (const c of this.world.chunks.values()) this.disposeChunk(c);
     this.world.chunks.clear();
     this.mobs.clear(); this.scene.remove(this.mobs.group);
@@ -337,13 +365,14 @@ export class Game {
   }
 
   save(): boolean {
-    if (!this.world || !this.meta) return false;
+    if (!this.world || !this.meta || this.meta.remote) return false;
     const p = this.player;
     const data = {
       ops: this.world.serialize(), spawn: this.spawn.toArray(), pos: p.pos.toArray(), fwd: p.fwd.toArray(), pitch: p.pitch,
       flying: p.flying, health: this.health, hunger: this.hunger, time: this.time, inv: this.inv.toJSON(), mod: this.mod,
       torches: this.torches.map(t => [+t.x.toFixed(2), +t.y.toFixed(2), +t.z.toFixed(2)]),
       mobs: this.mobs.serialize(),
+      countries: this.countries.list,
     };
     try {
       localStorage.setItem('orbia.w.' + this.meta.id, JSON.stringify(data));
@@ -354,6 +383,131 @@ export class Game {
       localStorage.setItem('orbia.index', JSON.stringify(idx));
       return true;
     } catch { toast('⚠ No se pudo guardar (almacenamiento lleno)'); return false; }
+  }
+
+  // ------------------------------------------------------------------ identity
+  myName() { return playerName(); }
+  planetName() { return this.meta?.name || 'Orbia'; }
+  /** Renames the planet (= the world) and tells the other players. */
+  renamePlanet(name: string, fromNet = false) {
+    name = name.trim().slice(0, 28); if (!name) return;
+    this.meta.name = name;
+    if (!fromNet && net.active) net.send({ t: 'planet', name });
+    this.save();
+  }
+
+  // ------------------------------------------------------------------ local multiplayer
+  /** Host: start accepting players. */
+  openToLan() { net.startHost(this.myName()); this.skins.set('h', { name: this.myName(), skin: currentSkinURL() }); }
+
+  private worldPacket() {
+    return {
+      t: 'world', meta: { name: this.meta.name, seed: this.meta.seed, mode: this.meta.mode },
+      ops: this.world.serialize(), time: this.time, spawn: this.player.pos.toArray(), home: this.spawn.toArray(),
+      countries: this.countries.list, torches: this.torches.map(t => [t.x, t.y, t.z]),
+    };
+  }
+
+  private onNet(m: Msg) {
+    const from = m.from ?? '';
+    switch (m.t) {
+      case 'link-open':
+        if (net.role === 'host') {
+          net.sendTo(from, this.worldPacket());
+          for (const [id, me] of this.skins) net.sendTo(from, { t: 'me', from: id, name: me.name, skin: me.skin });
+        } else net.send({ t: 'me', name: this.myName(), skin: currentSkinURL() });
+        return;
+      case 'world': if (!this.running) this.onWorldOffer?.(m); return;
+      case 'bye': net.close(); if (this.running) this.onKicked?.(m.why || 'El anfitrión cerró la partida'); return;
+      case 'me': {
+        const name = String(m.name || 'Jugador').slice(0, 16);
+        const isNew = !net.names.has(from);
+        net.names.set(from, name);
+        this.skins.set(from, { name, skin: String(m.skin || '') });
+        if (this.running) { this.removeRemote(from); this.addRemote(from, name, String(m.skin || '')); }
+        if (isNew && this.running) { toast(`👥 ${name} se unió a la partida`); this.social.system(`${name} se unió`); this.sfx.pickup(); }
+        this.phone.badge();
+        return;
+      }
+      case 'left': {
+        const name = m.name ?? net.names.get(m.id) ?? 'Un jugador';
+        net.names.delete(m.id); this.skins.delete(m.id); this.removeRemote(m.id);
+        this.social.peerLeft(m.id);
+        toast(`👋 ${name} salió de la partida`); this.social.system(`${name} salió`);
+        return;
+      }
+      case 'st': {
+        const r = this.remotes.get(from); if (!r) return;
+        r.target.fromArray(m.p); r.fwd.fromArray(m.f); r.pitch = m.pi; r.flying = !!m.fl; if (m.sw) r.swing = 1; r.seen = performance.now();
+        return;
+      }
+      case 'op': {
+        if (!this.running) return;
+        const o = m.op; const op = { x: +o.x, y: +o.y, z: +o.z, r: Math.min(20, +o.r), add: !!o.add, mat: +o.mat | 0 };
+        for (const c of this.world.sculpt(op)) this.remesh(c);
+        if (!op.add) for (const t of [...this.torches]) if (Math.hypot(t.x - op.x, t.y - op.y, t.z - op.z) < op.r + 0.3) this.removeTorch(t, false);
+        if (m.lamp) this.addTorch(op.x, op.y, op.z, true);
+        return;
+      }
+      case 'tree': {
+        if (!this.running) return;
+        this.world.removedTrees.add(+m.id);
+        const c = this.world.get(Math.floor(m.x / CHUNK), Math.floor(m.y / CHUNK), Math.floor(m.z / CHUNK));
+        if (c) this.remesh(c);
+        return;
+      }
+      case 'torch': if (this.running) this.addTorch(+m.x, +m.y, +m.z); return;
+      case 'time': if (net.role === 'guest' && this.running) this.time = +m.time; return;
+      case 'chat': this.social.receive(m); return;
+      case 'call': this.social.onSignal(m); return;
+      case 'countries': if (this.running && Array.isArray(m.list)) { const on = this.countries.onChange; this.countries.onChange = () => { }; this.countries.set(m.list as Country[], this.world.terrain); this.countries.onChange = on; this.phone.refreshIf('countries'); } return;
+      case 'planet': if (this.running) { this.renamePlanet(String(m.name), true); toast(`🪐 El planeta ahora se llama ${this.meta.name}`); } return;
+    }
+  }
+
+  private addRemote(id: string, name: string, skin: string) {
+    const tex = loadSkinTexture(skin && skin.startsWith('data:image') ? skin : currentSkinURL());
+    const av = buildAvatar(tex);
+    caster(av.root);
+    const tag = nameTag(name); av.root.add(tag);
+    this.scene.add(av.root);
+    const p = this.player.pos.clone();
+    this.remotes.set(id, { id, name, avatar: av, tex, tag, pos: p.clone(), target: p.clone(), fwd: this.player.fwd.clone(), pitch: 0, flying: false, swing: 0, walk: 0, seen: 0 });
+    av.root.visible = false;
+  }
+  private removeRemote(id: string) {
+    const r = this.remotes.get(id); if (!r) return;
+    if (r.avatar) this.scene.remove(r.avatar.root);
+    r.tex?.dispose(); (r.tag?.material as THREE.SpriteMaterial | undefined)?.map?.dispose();
+    this.remotes.delete(id);
+  }
+
+  private updateNet(dt: number) {
+    if (!net.active) return;
+    const p = this.player;
+    this.netT -= dt;
+    if (this.netT <= 0) {
+      this.netT = 0.1;
+      net.send({ t: 'st', p: p.pos.toArray().map(v => +v.toFixed(2)), f: p.fwd.toArray().map(v => +v.toFixed(3)), pi: +p.pitch.toFixed(2), fl: p.flying ? 1 : 0, sw: this.swing > 0.6 ? 1 : 0 });
+    }
+    if (net.role === 'host') { this.timeT -= dt; if (this.timeT <= 0) { this.timeT = 5; net.send({ t: 'time', time: this.time }); } }
+    for (const r of this.remotes.values()) {
+      const av = r.avatar; if (!av) continue;
+      if (!r.seen) continue;
+      const k = 1 - Math.exp(-dt * 12);
+      const before = r.pos.clone();
+      if (r.pos.distanceTo(r.target) > 30) r.pos.copy(r.target); else r.pos.lerp(r.target, k);
+      av.root.visible = true;
+      av.root.position.copy(r.pos);
+      const up = r.pos.clone().normalize();
+      const f = r.fwd.clone().addScaledVector(up, -r.fwd.dot(up)).normalize();
+      const right = new THREE.Vector3().crossVectors(f, up).normalize();
+      av.root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right.negate(), up, f));
+      const v = before.distanceTo(r.pos) / Math.max(dt, 1e-3);
+      r.walk += dt * Math.min(v, 8) * 1.6;
+      r.swing = Math.max(0, r.swing - dt * 4);
+      animateAvatar(av, r.walk, Math.min(1, v / 4), r.swing, r.pitch, r.flying);
+    }
   }
 
   // ------------------------------------------------------------------ chunk streaming
@@ -506,6 +660,7 @@ export class Game {
     this.updateParticles(dt);
     this.updateTorches(dt);
     this.phone.update(dt);
+    this.updateNet(dt);
 
     // lights for standard materials (mobs, torches, hand)
     this.sunLight.position.copy(this.player.pos).addScaledVector(sun, 50);
@@ -726,6 +881,7 @@ export class Game {
       if (tg.kind === 'terrain' && hd?.id === I.TORCH) {
         const p = tg.p.clone().addScaledVector(tg.n, 0.05);
         this.addTorch(p.x, p.y, p.z); this.sfx.place();
+        if (net.active) net.send({ t: 'torch', x: p.x, y: p.y, z: p.z });
         if (!cr) this.inv.consumeHeld();
         return;
       }
@@ -737,7 +893,9 @@ export class Game {
         const rel = c.clone().sub(pp); const along = THREE.MathUtils.clamp(rel.dot(up), 0, 1.8);
         const closest = pp.clone().addScaledVector(up, along);
         if (closest.distanceTo(c) < r + 0.35 && !this.player.noclip) { toast('Demasiado cerca de ti'); return; }
-        const touched = this.world.sculpt({ x: c.x, y: c.y, z: c.z, r, add: true, mat: hd.mat });
+        const op = { x: c.x, y: c.y, z: c.z, r, add: true, mat: hd.mat };
+        const touched = this.world.sculpt(op);
+        if (net.active) net.send({ t: 'op', op, lamp: hd.mat === M.LAMP });
         for (const ch of touched) this.remesh(ch);
         if (hd.mat === M.LAMP) this.addTorch(c.x, c.y, c.z, true);
         this.sfx.place();
@@ -751,7 +909,9 @@ export class Game {
   private digTerrain(p: THREE.Vector3, mat: M, cr: boolean) {
     const r = this.brushRadius(false);
     if (p.length() < CORE_R + 2) { toast('Has llegado al núcleo de basalto'); return; }
-    const touched = this.world.sculpt({ x: p.x, y: p.y, z: p.z, r, add: false, mat: 0 });
+    const op = { x: p.x, y: p.y, z: p.z, r, add: false, mat: 0 };
+    const touched = this.world.sculpt(op);
+    if (net.active) net.send({ t: 'op', op });
     for (const c of touched) this.remesh(c);
     this.debris(p, MATS[mat].color, 12);
     this.sfx.dig(MATS[mat].tool === 'pick');
@@ -781,6 +941,7 @@ export class Game {
     }
     // felled
     this.world.removedTrees.add(t.id);
+    if (net.active) net.send({ t: 'tree', id: t.id, x: t.x, y: t.y, z: t.z });
     const c = this.world.get(Math.floor(t.x / CHUNK), Math.floor(t.y / CHUNK), Math.floor(t.z / CHUNK));
     if (c) this.remesh(c);
     if (cr) return;
@@ -967,7 +1128,7 @@ export class Game {
     // orbit banner
     const space = alt > ATMO_H;
     if (space !== this.spaceShown) { this.spaceShown = space; $('space').classList.toggle('hidden', !space); if (space) this.sfx.whoosh(); }
-    if (space) $('space').textContent = `🚀 En el espacio · ${(alt / 1000).toFixed(2)} km sobre el mar · ${(p.vel.length() * 3.6).toFixed(0)} km/h`;
+    if (space) $('space').textContent = `🚀 En el espacio · ${(alt / 1000).toFixed(2)} km sobre ${this.planetName()} · ${(p.vel.length() * 3.6).toFixed(0)} km/h`;
     if (this.hudT > 0) return;
     this.hudT = 0.25;
     const r = p.pos.length();
@@ -976,10 +1137,19 @@ export class Game {
     const gd = gameDate(this.time, p.pos);
     // longitude shown so that "east" is on your right when you face north (as on the in-game map)
     const lat = Math.asin(p.pos.y / r) * 180 / Math.PI, lonD = -lon * 180 / Math.PI;
-    $('info').innerHTML = `<b>${BIOME_NAMES[s.biome]}</b><br/>Altitud ${alt.toFixed(0)} m · ${hhmm(gd)} · Día ${gd.day}<br/>` +
+    const ct = this.countries.at(p.pos);
+    $('info').innerHTML = `<b>${BIOME_NAMES[s.biome]}</b>${ct ? ` · <span style="color:${ct.color}">${ct.emblem} ${esc(ct.name)}</span>` : ''}<br/>Altitud ${alt.toFixed(0)} m · ${hhmm(gd)} · Día ${gd.day}<br/>` +
       `${Math.abs(lat).toFixed(1)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lonD).toFixed(1)}°${lonD >= 0 ? 'E' : 'O'}` +
       (this.settings.fps ? `<br/>${this.fps} FPS · ${this.world.chunks.size} chunks` : '') +
-      (p.flying ? `<br/>✈ Volando${this.mod.ultra ? ' ULTRA x' + this.mod.flySpeed : ''}` : '');
+      (p.flying ? `<br/>✈ Volando${this.mod.ultra ? ' ULTRA x' + this.mod.flySpeed : ''}` : '') +
+      (net.active ? `<br/>👥 ${net.peers().length + 1} jugadores` : '');
+    // crossing borders
+    const cid = ct?.id ?? null;
+    if (this.lastCountry !== undefined && cid !== this.lastCountry) {
+      if (ct) { toast(`${ct.emblem} Bienvenido a ${ct.name}`); this.sfx.pickup(); }
+      else { const prev = this.countries.list.find(c => c.id === this.lastCountry); if (prev) toast(`Saliste de ${prev.name} · territorio libre`); }
+    }
+    this.lastCountry = cid;
     if (this.meta.mode === 'survival') {
       const icons = (v: number, cls: string, max = 10) => { let h = ''; for (let i = 0; i < max; i++) { const x = v - i * 2; h += `<span class="${cls} ${x >= 2 ? '' : x >= 1 ? 'half' : 'empty'}"></span>`; } return h; };
       $('hearts').innerHTML = icons(this.health, 'heart');
@@ -1113,7 +1283,7 @@ export class Game {
       tp(this.findBiomeSpot(bs, (Date.now() % 99991) + 1, this.player.pos), n);
     }));
     const atTarget = () => this.target.kind !== 'none' ? this.target.p.clone() : this.player.pos.clone().addScaledVector(this.player.lookDir(new THREE.Vector3()), 8);
-    const big = (r: number, add: boolean, mat = M.STONE, at?: THREE.Vector3) => { const c = at ?? atTarget(); const t = this.world.sculpt({ x: c.x, y: c.y, z: c.z, r, add, mat }); for (const ch of t) this.remesh(ch); };
+    const big = (r: number, add: boolean, mat = M.STONE, at?: THREE.Vector3) => { const c = at ?? atTarget(); const op = { x: c.x, y: c.y, z: c.z, r, add, mat }; const t = this.world.sculpt(op); for (const ch of t) this.remesh(ch); if (net.active) net.send({ t: 'op', op }); };
     $('mBomb').addEventListener('click', () => { big(6, false); this.sfx.splash(); hide('mod'); this.paused = false; });
     $('mCrater').addEventListener('click', () => { big(16, false); hide('mod'); this.paused = false; });
     $('mHill').addEventListener('click', () => { const c = atTarget(); big(9, true, M.GRASS, c.addScaledVector(c.clone().normalize(), -4)); hide('mod'); this.paused = false; });
@@ -1145,3 +1315,4 @@ function rayTree(o: THREE.Vector3, d: THREE.Vector3, t: any, r: number, h: numbe
   return -1;
 }
 
+function esc(s: string) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!)); }
