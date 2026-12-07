@@ -1,8 +1,8 @@
-// Wooden building panels: flat 1 m x 1 m boards (about 10 cm thick) on a local grid that sits flat on
-// the round planet. Every build starts a "site" (its own grid, aligned with the ground where you put the
+// Wooden building panels: flat 1 m boards (about 10 cm thick) on a local grid that sits flat on the
+// round planet. Every build starts a "site" (its own grid, aligned with the ground where you put the
 // first panel); panels placed near existing ones join that grid, so walls stay straight.
-// A panel lies on a grid line: a=0 is a wall facing ±f (on the plane f = k-0.5), a=1 a wall facing ±r
-// (on the plane r = i-0.5) and a=2 a floor/ceiling resting on the plane u = j.
+// A panel can sit in several positions (its "ori"): upright walls on the grid lines, floors/ceilings,
+// diagonal walls across a cell and sloped panels for roofs and ramps.
 // Three kinds: solid planks (no gaps), planks with an open wooden window and a door frame two panels tall.
 import * as THREE from 'three';
 import { blockMaterial } from './render';
@@ -11,13 +11,14 @@ export const enum BK { PLANKS = 1, WINDOW = 2, DOOR = 3, DOOR_TOP = 4 }
 export const BLOCK_NAMES: Record<number, string> = { 1: 'Pared de tablas', 2: 'Pared con ventana', 3: 'Marco de puerta', 4: 'Marco de puerta' };
 
 export interface Site { id: string; o: THREE.Vector3; r: THREE.Vector3; u: THREE.Vector3; f: THREE.Vector3; }
-/** rot is the panel's axis (0, 1 = walls, 2 = floor). */
-export interface Cell { s: Site; i: number; j: number; k: number; t: BK; rot: number; }
+/** rot is the panel's position (see ORI). */
+export interface Cell { s: Site; i: number; j: number; k: number; t: BK; rot: number; fr?: Frame; }
 export interface BlockHit { t: number; p: THREE.Vector3; n: THREE.Vector3; cell: Cell; }
+interface Frame { o: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; z: THREE.Vector3; sx: number; sy: number; }
 
-type Box = [number, number, number, number, number, number]; // x0 y0 z0 x1 y1 z1 in cell units
-const T = 0.05, TT = 0.075, FRAME = 0.12;
-/** Parts of each panel in panel space: x across, y up, z through the thickness (centred on 0). */
+type Box = [number, number, number, number, number, number]; // x0 y0 z0 x1 y1 z1
+const T = 0.05, TT = 0.075, FRAME = 0.12, R2 = Math.SQRT2, H = Math.SQRT1_2;
+/** Parts of each panel in panel space: x across (0..1), y up (0..1), z through the thickness (centred on 0). */
 function parts(t: BK): { wood: Box[]; trim: Box[] } {
   switch (t) {
     case BK.WINDOW: {
@@ -43,18 +44,26 @@ function parts(t: BK): { wood: Box[]; trim: Box[] } {
     default: return { wood: [[0, 0, -T, 1, 1, T]], trim: [] };
   }
 }
-/** Collision boxes: the wood (the door frame lets you walk through). */
-const solids = (t: BK) => parts(t).wood;
-/** Panel space -> cell space for an axis. */
-function tf(b: Box, a: number): Box {
-  if (a === 1) return [b[2], b[1], b[0], b[5], b[4], b[3]];
-  if (a === 2) return [b[0], b[2] + T, b[1], b[3], b[5] + T, b[4]];
-  return b;
-}
-const CENTER: [number, number, number][] = [[0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, T, 0.5]];
+/** Collision boxes: the wood (the door frame lets you walk through; its lintel is above your head). */
+function solids(t: BK): Box[] { return t === BK.DOOR_TOP ? parts(t).wood.slice(0, 2) : parts(t).wood; }
+
+/** Panel positions, in cell space (cell spans 0..1 on each axis): origin, axes, and stretch of x / y. */
+type V = [number, number, number];
+interface Ori { o: V; x: V; y: V; z: V; sx: number; sy: number; }
+export const ORI: Ori[] = [
+  { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1], sx: 1, sy: 1 },        // 0 wall on the line f = k-0.5
+  { o: [0, 0, 0], x: [0, 0, 1], y: [0, 1, 0], z: [1, 0, 0], sx: 1, sy: 1 },        // 1 wall on the line r = i-0.5
+  { o: [0, T, 0], x: [1, 0, 0], y: [0, 0, 1], z: [0, 1, 0], sx: 1, sy: 1 },        // 2 floor / ceiling
+  { o: [0, 0, 0], x: [H, 0, H], y: [0, 1, 0], z: [-H, 0, H], sx: R2, sy: 1 },      // 3 diagonal wall ╱
+  { o: [0, 0, 1], x: [H, 0, -H], y: [0, 1, 0], z: [H, 0, H], sx: R2, sy: 1 },      // 4 diagonal wall ╲
+  { o: [0, 0, 0], x: [1, 0, 0], y: [0, H, H], z: [0, H, -H], sx: 1, sy: R2 },      // 5 slope rising to +f
+  { o: [0, 0, 1], x: [1, 0, 0], y: [0, H, -H], z: [0, H, H], sx: 1, sy: R2 },      // 6 slope rising to -f
+  { o: [0, 0, 0], x: [0, 0, 1], y: [H, H, 0], z: [-H, H, 0], sx: 1, sy: R2 },      // 7 slope rising to +r
+  { o: [1, 0, 0], x: [0, 0, 1], y: [-H, H, 0], z: [H, H, 0], sx: 1, sy: R2 },      // 8 slope rising to -r
+];
 
 const key = (s: Site, i: number, j: number, k: number, a: number) => `${s.id}|${i},${j},${k},${a}`;
-const v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3();
 
 export class Blocks {
   sites: Site[] = [];
@@ -71,12 +80,13 @@ export class Blocks {
 
   clear() { this.sites = []; this.cells.clear(); this.dirty = true; }
 
-  newSite(at: THREE.Vector3, facing: THREE.Vector3, id?: string): Site {
+  newSite(at: THREE.Vector3, facing: THREE.Vector3, id?: string): Site { const s = this.makeSite(at, facing, id); this.sites.push(s); return s; }
+  /** A grid that is not part of the world yet (used to preview the first panel of a build). */
+  makeSite(at: THREE.Vector3, facing: THREE.Vector3, id?: string): Site {
     const u = at.clone().normalize();
     const f = facing.clone().addScaledVector(u, -facing.dot(u)); if (f.lengthSq() < 1e-6) f.set(1, 0, 0).cross(u); f.normalize();
     const r = new THREE.Vector3().crossVectors(u, f).normalize(); // right-handed (r, u, f)
-    const s: Site = { id: id ?? Math.random().toString(36).slice(2, 9), o: at.clone(), r, u, f };
-    this.sites.push(s); return s;
+    return { id: id ?? Math.random().toString(36).slice(2, 9), o: at.clone(), r, u, f };
   }
   site(id: string) { return this.sites.find(s => s.id === id); }
 
@@ -87,22 +97,28 @@ export class Blocks {
     for (const s of this.sites) { const d = s.o.distanceTo(p); if (d < bd && s.u.dot(up) > 0.995) { bd = d; best = s; } }
     return best;
   }
-  /** Cell coordinates of a point in a site's grid. */
-  cellOf(s: Site, p: THREE.Vector3): [number, number, number] {
-    v1.copy(p).sub(s.o);
-    return [Math.floor(v1.dot(s.r) + 0.5), Math.floor(v1.dot(s.u)), Math.floor(v1.dot(s.f) + 0.5)];
+  /** Local coordinates of a world point in a site (cell i spans x in [i-0.5, i+0.5], j spans y in [j, j+1]). */
+  local(s: Site, p: THREE.Vector3): [number, number, number] {
+    v1.copy(p).sub(s.o); return [v1.dot(s.r), v1.dot(s.u), v1.dot(s.f)];
   }
   /** World position of a cell's local point (x, y, z in 0..1). */
   toWorld(s: Site, i: number, j: number, k: number, x: number, y: number, z: number, out: THREE.Vector3) {
     return out.copy(s.o).addScaledVector(s.r, i - 0.5 + x).addScaledVector(s.u, j + y).addScaledVector(s.f, k - 0.5 + z);
   }
   get(s: Site, i: number, j: number, k: number, a: number) { return this.cells.get(key(s, i, j, k, a)); }
-  /** Local coordinates of a world point in a site (x, y, z with cell i spanning x in [i-0.5, i+0.5]). */
-  local(s: Site, p: THREE.Vector3): [number, number, number] {
-    v1.copy(p).sub(s.o); return [v1.dot(s.r), v1.dot(s.u), v1.dot(s.f)];
+
+  /** World frame of a panel: origin, unit axes and the size of its x / y sides. */
+  frame(s: Site, i: number, j: number, k: number, a: number): Frame {
+    const O = ORI[a] ?? ORI[0];
+    const w = (v: V) => new THREE.Vector3().addScaledVector(s.r, v[0]).addScaledVector(s.u, v[1]).addScaledVector(s.f, v[2]);
+    return { o: this.toWorld(s, i, j, k, O.o[0], O.o[1], O.o[2], new THREE.Vector3()), x: w(O.x), y: w(O.y), z: w(O.z), sx: O.sx, sy: O.sy };
   }
+  /** Middle of a panel in world space. */
+  center(c: Cell, out: THREE.Vector3) { const F = this.fr(c); return out.copy(F.o).addScaledVector(F.x, F.sx / 2).addScaledVector(F.y, F.sy / 2); }
+  private fr(c: Cell) { return c.fr ??= this.frame(c.s, c.i, c.j, c.k, c.rot); }
 
   add(s: Site, i: number, j: number, k: number, t: BK, rot = 0): boolean {
+    if (!(rot >= 0 && rot < ORI.length)) rot = 0;
     const kk = key(s, i, j, k, rot); if (this.cells.has(kk)) return false;
     this.cells.set(kk, { s, i, j, k, t, rot }); this.dirty = true; return true;
   }
@@ -118,80 +134,80 @@ export class Blocks {
   // ------------------------------------------------------------------ meshing
   update() { if (this.dirty) { this.dirty = false; this.rebuild(); this.onChange(); } }
 
+  /** Triangles of a panel box, with uvs continuous across neighbouring panels in the same plane. */
+  private emit(out: number[][], s: Site, F: Frame, b0: Box) {
+    const b = Blocks.scaled(b0, F);
+    const ax3 = [F.x, F.y, F.z];
+    // the panel origin measured from the site origin along its own axes (keeps the boards lined up)
+    v3.copy(F.o).sub(s.o);
+    const off = [v3.dot(F.x), v3.dot(F.y), v3.dot(F.z)];
+    for (let ax = 0; ax < 3; ax++) for (let sg = 0; sg < 2; sg++) {
+      const lo = [b[0], b[1], b[2]], hi = [b[3], b[4], b[5]];
+      const plane = sg ? hi[ax] : lo[ax];
+      const a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
+      const corners = [[lo[a1], lo[a2]], [hi[a1], lo[a2]], [hi[a1], hi[a2]], [lo[a1], hi[a2]]];
+      const loc = corners.map(([x1, x2]) => { const q = [0, 0, 0]; q[ax] = plane; q[a1] = x1; q[a2] = x2; return q; });
+      const pts = loc.map(q => F.o.clone().addScaledVector(F.x, q[0]).addScaledVector(F.y, q[1]).addScaledVector(F.z, q[2]));
+      const n = ax3[ax].clone().multiplyScalar(sg ? 1 : -1);
+      const cr = v1.subVectors(pts[1], pts[0]).cross(v2.subVectors(pts[2], pts[0]));
+      const order = cr.dot(n) > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+      // uv: boards run along the panel's y; edge faces use the thickness as u
+      const uAx = ax === 0 ? 2 : 0, vAx = ax === 1 ? 2 : 1;
+      for (const qi of order) {
+        const p = pts[qi], q = loc[qi];
+        out[0].push(p.x, p.y, p.z); out[1].push(n.x, n.y, n.z);
+        out[2].push(q[uAx] + off[uAx], q[vAx] + off[vAx]);
+      }
+    }
+  }
+
   private rebuild() {
     const W: number[][] = [[], [], []], Tr: number[][] = [[], [], []]; // pos, normal, uv
-    const p = new THREE.Vector3(), nW = new THREE.Vector3();
-    const emit = (out: number[][], c: Cell, b: Box) => {
-      const { s, i, j, k } = c;
-      // 6 faces: axis, sign
-      for (let ax = 0; ax < 3; ax++) for (let sg = 0; sg < 2; sg++) {
-        const lo = [b[0], b[1], b[2]], hi = [b[3], b[4], b[5]];
-        const plane = sg ? hi[ax] : lo[ax];
-        const a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
-        const corners = [[lo[a1], lo[a2]], [hi[a1], lo[a2]], [hi[a1], hi[a2]], [lo[a1], hi[a2]]];
-        const quad: THREE.Vector3[] = corners.map(([x1, x2]) => {
-          const q = [0, 0, 0]; q[ax] = plane; q[a1] = x1; q[a2] = x2;
-          return this.toWorld(s, i, j, k, q[0], q[1], q[2], new THREE.Vector3());
-        });
-        const ln = [0, 0, 0]; ln[ax] = sg ? 1 : -1;
-        nW.set(0, 0, 0).addScaledVector(s.r, ln[0]).addScaledVector(s.u, ln[1]).addScaledVector(s.f, ln[2]);
-        // uv: continuous across neighbouring blocks; boards run horizontally on walls
-        const uvOf = (qi: number) => {
-          const [x1, x2] = corners[qi]; const q = [0, 0, 0]; q[ax] = plane; q[a1] = x1; q[a2] = x2;
-          const X = i + q[0], Y = j + q[1], Z = k + q[2];
-          return ax === 1 ? [X, Z] : ax === 0 ? [Z, Y] : [X, Y];
-        };
-        // winding: (a1, a2) order gives outward normal along +ax; flip for the negative side
-        const order = sg ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
-        for (const qi of order) {
-          p.copy(quad[qi]); out[0].push(p.x, p.y, p.z); out[1].push(nW.x, nW.y, nW.z);
-          const uv = uvOf(qi); out[2].push(uv[0], uv[1]);
-        }
-      }
-    };
     for (const c of this.cells.values()) {
-      const pr = parts(c.t);
-      for (const b of pr.wood) emit(W, c, tf(b, c.rot));
-      for (const b of pr.trim) emit(Tr, c, tf(b, c.rot));
+      const pr = parts(c.t), F = this.fr(c);
+      for (const b of pr.wood) this.emit(W, c.s, F, b);
+      for (const b of pr.trim) this.emit(Tr, c.s, F, b);
     }
-    const set = (m: THREE.Mesh, a: number[][]) => {
-      m.geometry.dispose();
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(a[0], 3));
-      g.setAttribute('normal', new THREE.Float32BufferAttribute(a[1], 3));
-      g.setAttribute('uv', new THREE.Float32BufferAttribute(a[2], 2));
-      g.computeBoundingSphere();
-      m.geometry = g;
-    };
+    const set = (m: THREE.Mesh, a: number[][]) => { m.geometry.dispose(); m.geometry = Blocks.geom(a); };
     set(this.wood, W); set(this.trim, Tr);
+  }
+  private static geom(a: number[][]) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(a[0], 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(a[1], 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(a[2], 2));
+    g.computeBoundingSphere();
+    return g;
+  }
+  /** Geometry of a panel that is not placed yet (for the placement preview). */
+  ghost(s: Site, i: number, k: number, a: number, cells: [number, BK][]): THREE.BufferGeometry {
+    const out: number[][] = [[], [], []];
+    for (const [j, t] of cells) {
+      const F = this.frame(s, i, j, k, a), pr = parts(t);
+      for (const b of [...pr.wood, ...pr.trim]) this.emit(out, s, F, b);
+    }
+    return Blocks.geom(out);
   }
 
   // ------------------------------------------------------------------ picking & collision
   private near(p: THREE.Vector3, r: number): Cell[] {
     const out: Cell[] = [];
-    for (const c of this.cells.values()) {
-      const m = CENTER[c.rot] ?? CENTER[0];
-      this.toWorld(c.s, c.i, c.j, c.k, m[0], m[1], m[2], v2);
-      if (v2.distanceToSquared(p) < r * r) out.push(c);
-    }
+    for (const c of this.cells.values()) if (this.center(c, v2).distanceToSquared(p) < r * r) out.push(c);
     return out;
   }
+  private static scaled(b: Box, F: Frame): Box { return [b[0] * F.sx, b[1] * F.sy, b[2], b[3] * F.sx, b[4] * F.sy, b[5]]; }
 
-  /** Ray against every block part; returns the nearest hit with the face normal. */
+  /** Ray against every panel part; returns the nearest hit with the face normal. */
   raycast(o: THREE.Vector3, d: THREE.Vector3, max: number): BlockHit | null {
     let best: BlockHit | null = null;
     v2.copy(o).addScaledVector(d, max / 2);
-    for (const c of this.near(v2, max / 2 + 2)) {
-      const { s } = c;
-      // ray in the cell's local frame
-      const lo = v1.copy(o).sub(s.o);
-      const ox = lo.dot(s.r) - (c.i - 0.5), oy = lo.dot(s.u) - c.j, oz = lo.dot(s.f) - (c.k - 0.5);
-      const dx = d.dot(s.r), dy = d.dot(s.u), dz = d.dot(s.f);
-      const boxes = [...parts(c.t).wood, ...parts(c.t).trim].map(b => tf(b, c.rot));
-      for (const b of boxes) {
-        let t0 = 0, t1 = best ? best.t : max, ax = -1, sgn = 0;
-        const O = [ox, oy, oz], D = [dx, dy, dz];
-        let ok = true;
+    for (const c of this.near(v2.clone(), max / 2 + 2)) {
+      const F = this.fr(c);
+      const lo = v1.copy(o).sub(F.o);
+      const O = [lo.dot(F.x), lo.dot(F.y), lo.dot(F.z)], D = [d.dot(F.x), d.dot(F.y), d.dot(F.z)];
+      for (const b0 of [...parts(c.t).wood, ...parts(c.t).trim]) {
+        const b = Blocks.scaled(b0, F);
+        let t0 = 0, t1 = best ? best.t : max, ax = -1, sgn = 0, ok = true;
         for (let a = 0; a < 3 && ok; a++) {
           if (Math.abs(D[a]) < 1e-9) { if (O[a] < b[a] || O[a] > b[a + 3]) ok = false; continue; }
           let ta = (b[a] - O[a]) / D[a], tb = (b[a + 3] - O[a]) / D[a];
@@ -201,52 +217,87 @@ export class Blocks {
           if (t0 > t1) ok = false;
         }
         if (!ok || ax < 0) continue;
-        const n = new THREE.Vector3().addScaledVector([s.r, s.u, s.f][ax], sgn);
+        const n = new THREE.Vector3().addScaledVector([F.x, F.y, F.z][ax], sgn);
         best = { t: t0, p: o.clone().addScaledVector(d, t0), n, cell: c };
       }
     }
     return best;
   }
 
-  /** Is any solid part inside the box around a body (feet at p, up, radius, height)? */
-  blocksBody(p: THREE.Vector3, rad: number, h: number, s: Site, i: number, j: number, k: number, t: BK, rot: number): boolean {
-    const lo = v1.copy(p).sub(s.o);
-    const px = lo.dot(s.r) - (i - 0.5), py = lo.dot(s.u) - j, pz = lo.dot(s.f) - (k - 0.5);
-    for (const b0 of solids(t)) {
-      const b = tf(b0, rot);
-      if (px + rad > b[0] && px - rad < b[3] && pz + rad > b[2] && pz - rad < b[5] && py + h > b[1] && py < b[4]) return true;
+  /** The body is three spheres stacked on the feet: reports how to push each one out of a panel's boxes. */
+  private pushOut(F: Frame, boxes: Box[], pos: THREE.Vector3, up: THREE.Vector3, rad: number, height: number,
+    hit: (n: THREE.Vector3, depth: number, h: number, b: Box) => void) {
+    for (const h of [rad, height / 2, height - rad]) {
+      for (const b0 of boxes) {
+        const b = Blocks.scaled(b0, F);
+        const c = v1.copy(pos).addScaledVector(up, h).sub(F.o);
+        const P = [c.dot(F.x), c.dot(F.y), c.dot(F.z)];
+        const Q = [0, 1, 2].map(a => Math.min(Math.max(P[a], b[a]), b[a + 3]));
+        const dx = P[0] - Q[0], dy = P[1] - Q[1], dz = P[2] - Q[2], d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 >= rad * rad) continue;
+        const n = new THREE.Vector3();
+        let depth: number;
+        if (d2 > 1e-10) {
+          const d = Math.sqrt(d2); depth = rad - d;
+          n.addScaledVector(F.x, dx / d).addScaledVector(F.y, dy / d).addScaledVector(F.z, dz / d);
+        } else { // centre inside the box: leave by the nearest face
+          let ba = 0, bs = 1; depth = Infinity;
+          for (let a = 0; a < 3; a++) {
+            const dl = P[a] - b[a], dh = b[a + 3] - P[a];
+            if (dl < depth) { depth = dl; ba = a; bs = -1; }
+            if (dh < depth) { depth = dh; ba = a; bs = 1; }
+          }
+          depth += rad; n.addScaledVector([F.x, F.y, F.z][ba], bs);
+        }
+        hit(n, depth, h, b);
+      }
     }
-    return false;
   }
 
-  /** Pushes the player out of blocks. Returns true when standing on one. */
+  /** Does a sphere (centre in world space) overlap a scaled box of a panel? */
+  private static overlaps(F: Frame, b: Box, c: THREE.Vector3, rad: number) {
+    const v = v3.copy(c).sub(F.o), P = [v.dot(F.x), v.dot(F.y), v.dot(F.z)];
+    let d2 = 0;
+    for (let a = 0; a < 3; a++) { const q = Math.min(Math.max(P[a], b[a]), b[a + 3]); d2 += (P[a] - q) ** 2; }
+    return d2 < rad * rad;
+  }
+
+  /** Would a body (feet at p) overlap the solid parts of a panel that is not placed yet? */
+  blocksBody(p: THREE.Vector3, rad: number, h: number, s: Site, i: number, j: number, k: number, t: BK, rot: number): boolean {
+    let hit = false;
+    this.pushOut(this.frame(s, i, j, k, rot), solids(t), p, p.clone().normalize(), rad * 0.9, h, (_n, d) => { if (d > 0.02) hit = true; });
+    return hit;
+  }
+
+  /** Pushes the player out of panels. Returns true when standing on one. */
   collide(pos: THREE.Vector3, vel: THREE.Vector3, rad = 0.3, height = 1.8): boolean {
     let ground = false;
-    for (const c of this.near(pos, 4)) {
-      const { s } = c;
-      for (const b0 of solids(c.t)) {
-        const b = tf(b0, c.rot);
-        const lo = v1.copy(pos).sub(s.o);
-        const px = lo.dot(s.r) - (c.i - 0.5), py = lo.dot(s.u) - c.j, pz = lo.dot(s.f) - (c.k - 0.5);
-        const ox = Math.min(px + rad, b[3]) - Math.max(px - rad, b[0]);
-        const oz = Math.min(pz + rad, b[5]) - Math.max(pz - rad, b[2]);
-        const oy = Math.min(py + height, b[4]) - Math.max(py, b[1]);
-        if (ox <= 0 || oy <= 0 || oz <= 0) continue;
-        const vu = vel.dot(s.u);
-        // landing on top (or a small step)
-        const top = b[4] - py;
-        if (top <= 0.55 && vu <= 0.5) { pos.addScaledVector(s.u, top); if (vu < 0) vel.addScaledVector(s.u, -vu); ground = true; continue; }
-        // head under a block
-        if (py + height - b[1] < 0.3 && vu > 0) { pos.addScaledVector(s.u, -(py + height - b[1])); vel.addScaledVector(s.u, -vu); continue; }
-        // sideways: the smaller overlap
-        if (ox < oz) {
-          const dir = px < (b[0] + b[3]) / 2 ? -1 : 1;
-          pos.addScaledVector(s.r, dir * ox); const vr = vel.dot(s.r); if (vr * dir < 0) vel.addScaledVector(s.r, -vr);
-        } else {
-          const dir = pz < (b[2] + b[5]) / 2 ? -1 : 1;
-          pos.addScaledVector(s.f, dir * oz); const vf = vel.dot(s.f); if (vf * dir < 0) vel.addScaledVector(s.f, -vf);
+    const up = pos.clone().normalize();
+    const cells = this.near(pos, 4);
+    for (let pass = 0; pass < 2; pass++) for (const c of cells) {
+      const F = this.fr(c);
+      this.pushOut(F, solids(c.t), pos, up, rad, height, (n, depth, h, b) => {
+        const nu = n.dot(up);
+        // a low edge under the feet (start of a ramp, a floor panel): step up onto it
+        if (h === rad && nu <= 0.6) {
+          const ctr = new THREE.Vector3();
+          for (let lift = 0.05; lift <= 0.45; lift += 0.05) {
+            ctr.copy(pos).addScaledVector(up, h + lift);
+            if (!Blocks.overlaps(F, b, ctr, rad)) {
+              pos.addScaledVector(up, lift); ground = true;
+              const vu = vel.dot(up); if (vu < 0) vel.addScaledVector(up, -vu);
+              return;
+            }
+          }
         }
-      }
+        if (nu > 0.6) { // standing on it: push straight up so slopes don't slide you sideways
+          pos.addScaledVector(up, depth / nu); ground = true;
+          const vu = vel.dot(up); if (vu < 0) vel.addScaledVector(up, -vu);
+          return;
+        }
+        pos.addScaledVector(n, depth);
+        const vn = vel.dot(n); if (vn < 0) vel.addScaledVector(n, -vn);
+      });
     }
     return ground;
   }

@@ -46,6 +46,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #bDown { right: 0; bottom: -6px; width: 56px; height: 56px; font-size: 18px; }
 #bDig { right: 86px; bottom: 100px; width: 62px; height: 62px; }
 #bUse { right: 92px; bottom: 26px; width: 56px; height: 56px; }
+#bRot { right: 164px; bottom: 40px; width: 58px; height: 58px; flex-direction: column; line-height: 1; font-size: 20px; }
+#bRot small { font-size: 9px; font-weight: 700; margin-top: 2px; }
+#bRot.hidden { display: none; }
 
 #joy { position: absolute; width: 120px; height: 120px; border-radius: 50%; border: 2px solid rgba(255,255,255,.3); background: rgba(255,255,255,.06); display: none; pointer-events: none !important; }
 #knob { position: absolute; left: 35px; top: 35px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,.4); }

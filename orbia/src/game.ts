@@ -12,7 +12,9 @@ import { Mobs, MobType, MOBS } from './mobs';
 import { Inventory } from './inventory';
 import { ITEMS, I, item, mineDrop, digTime, canHarvest, RECIPES } from './items';
 import { U, terrainMaterial, floraMaterial, grassMaterial, oceanMesh, lodPlanet, skyDome, atmosphereShell, cloudLayer, sortClouds, setFogFromSky, buildLandMap } from './render';
-import { Blocks, BK, BLOCK_NAMES, Cell } from './blocks';
+import { Blocks, BK, BLOCK_NAMES, Cell, Site } from './blocks';
+
+const BUILD_MODES = ['Auto', 'Pared', 'Suelo', 'Diagonal', 'Inclinada'];
 import { Sfx } from './audio';
 import { Shadows, caster } from './shadows';
 import { $, slotHTML, toast, show, hide } from './ui';
@@ -68,6 +70,9 @@ export class Game {
   private lod!: THREE.Mesh;
   private clouds!: THREE.Group;
   blocks = new Blocks();
+  buildMode = 0;
+  private ghostMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xfff2c0, transparent: true, opacity: 0.38, depthWrite: false }));
+  private ghostKey = '';
   private atmo = atmosphereShell();
   private moon = buildMoon();
   /** Rocket trip in progress (autopilot between the planet and the Moon). */
@@ -145,6 +150,7 @@ export class Game {
     this.social.onUnread = () => this.phone.badge();
     this.scene.add(this.countries.group);
     this.scene.add(this.blocks.group); caster(this.blocks.group);
+    this.ghostMesh.frustumCulled = false; this.ghostMesh.renderOrder = 4; this.ghostMesh.visible = false; this.scene.add(this.ghostMesh);
     this.countries.onChange = () => { if (net.active) net.send({ t: 'countries', list: this.countries.list }); };
     net.onMsg = m => this.onNet(m);
     net.onPeers = () => this.phone.badge();
@@ -731,6 +737,7 @@ export class Game {
     this.updateCamera(dt);
     this.updateTarget();
     this.interact(dt);
+    this.updateGhost();
     if (!cr) this.survival(dt);
     const pr = this.player.pos.length();
     const underground = SEA_R + this.world.terrain.height(up.x, up.y, up.z) - pr > 5;
@@ -1006,37 +1013,84 @@ export class Game {
     }
   }
 
-  /** Puts a flat wood panel where you are looking: a wall across your view, or a floor when looking down/up. */
-  private placeBlock(t: BK, cr: boolean) {
+  /** Where the held panel would go: a wall, floor, diagonal or sloped panel, depending on the chosen position. */
+  private planBlock(t: BK): { st: Site; i: number; j: number; k: number; a: number; cells: [number, BK][]; err?: string } | null {
     const tg = this.target, B = this.blocks, p = this.player;
+    if (tg.kind !== 'terrain' && tg.kind !== 'block') return null;
     const q = tg.p.clone().addScaledVector(tg.n, 0.05);
     let st = tg.kind === 'block' ? tg.cell!.s : B.siteNear(q);
-    if (!st) { const g = tg.p.clone(); st = B.newSite(g.setLength(g.length() - 0.15), p.fwd); }
+    if (!st) { const g = tg.p.clone(); st = B.makeSite(g.setLength(g.length() - 0.15), p.fwd); }
     const [x, y, z] = B.local(st, q);
     const lf = p.lookDir(new THREE.Vector3());
     const lr = lf.dot(st.r), lu = lf.dot(st.u), lfw = lf.dot(st.f);
-    // floor/ceiling only for plain planks, when looking steeply down or up
-    let a = t === BK.PLANKS && Math.abs(lu) > 0.72 ? 2 : Math.abs(lfw) >= Math.abs(lr) ? 0 : 1;
+    let mode = BUILD_MODES[this.buildMode];
+    if (t === BK.DOOR && (mode === 'Suelo' || mode === 'Inclinada')) mode = 'Pared';
+    const wallAx = Math.abs(lfw) >= Math.abs(lr) ? 0 : 1;
+    let a = mode === 'Suelo' ? 2
+      : mode === 'Diagonal' ? (Math.abs(lfw - lr) >= Math.abs(lfw + lr) ? 3 : 4)
+        : mode === 'Inclinada' ? (wallAx === 0 ? (lfw > 0 ? 5 : 6) : (lr > 0 ? 7 : 8))
+          : mode === 'Auto' && t === BK.PLANKS && Math.abs(lu) > 0.72 ? 2 : wallAx;
     let i: number, j: number, k: number;
     if (a === 2) { i = Math.floor(x + 0.5); k = Math.floor(z + 0.5); j = Math.round(y - 0.05); }
     else if (a === 0) { i = Math.floor(x + 0.5); k = Math.round(z + 0.5); j = Math.floor(y + 0.02); }
-    else { i = Math.round(x + 0.5); k = Math.floor(z + 0.5); j = Math.floor(y + 0.02); }
-    const parts = (jj: number): [number, BK][] => t === BK.DOOR ? [[jj, BK.DOOR], [jj + 1, BK.DOOR_TOP]] : [[jj, t]];
-    const free = () => parts(j).every(([jj]) => !B.get(st!, i, jj, k, a));
-    // aiming at the face of a panel that is already there: stack on top (walls) or extend forward (floors)
+    else if (a === 1) { i = Math.round(x + 0.5); k = Math.floor(z + 0.5); j = Math.floor(y + 0.02); }
+    else { i = Math.floor(x + lr * 0.3 + 0.5); k = Math.floor(z + lfw * 0.3 + 0.5); j = Math.floor(y + 0.02); }
+    const cellsAt = (jj: number): [number, BK][] => t === BK.DOOR ? [[jj, BK.DOOR], [jj + 1, BK.DOOR_TOP]] : [[jj, t]];
+    const free = () => cellsAt(j).every(([jj]) => !B.get(st!, i, jj, k, a));
+    // aiming at a panel that is already there: walls stack up, floors extend forward, slopes climb on
     if (!free()) {
       if (a === 2) { if (Math.abs(lr) > Math.abs(lfw)) i += Math.sign(lr); else k += Math.sign(lfw); }
+      else if (a >= 5) { if (a === 5) k++; else if (a === 6) k--; else if (a === 7) i++; else i--; j++; }
       else j += t === BK.DOOR ? 2 : 1;
     }
-    if (!free()) { toast('Ahí ya hay una tabla'); return; }
-    const cells = parts(j);
-    if (!p.noclip) for (const [jj, tt] of cells) if (B.blocksBody(p.pos, 0.3, 1.8, st, i, jj, k, tt, a)) { toast('Demasiado cerca de ti'); return; }
-    for (const [jj, tt] of cells) {
-      B.add(st, i, jj, k, tt, a);
-      if (net.active) net.send({ t: 'blk', a: 1, s: B.siteData(st), c: [i, jj, k, tt, a] });
+    const cells = cellsAt(j);
+    const plan = { st, i, j, k, a, cells } as { st: Site; i: number; j: number; k: number; a: number; cells: [number, BK][]; err?: string };
+    if (!free()) plan.err = 'Ahí ya hay una tabla';
+    else if (!p.noclip && cells.some(([jj, tt]) => B.blocksBody(p.pos, 0.3, 1.8, st!, i, jj, k, tt, a))) plan.err = 'Demasiado cerca de ti';
+    return plan;
+  }
+
+  /** Puts the held panel where the preview shows it. */
+  private placeBlock(t: BK, cr: boolean) {
+    const pl = this.planBlock(t), B = this.blocks;
+    if (!pl) return;
+    if (pl.err) { toast(pl.err); return; }
+    if (!B.sites.includes(pl.st)) B.sites.push(pl.st);
+    for (const [jj, tt] of pl.cells) {
+      B.add(pl.st, pl.i, jj, pl.k, tt, pl.a);
+      if (net.active) net.send({ t: 'blk', a: 1, s: B.siteData(pl.st), c: [pl.i, jj, pl.k, tt, pl.a] });
     }
     this.sfx.place();
     if (!cr) this.inv.consumeHeld();
+  }
+
+  /** Next panel position (R key or the ↻ button). */
+  cycleBuildMode() {
+    this.buildMode = (this.buildMode + 1) % BUILD_MODES.length;
+    this.updateRotBtn(true);
+    toast(`Posición: ${BUILD_MODES[this.buildMode]}`);
+  }
+  private rotShown = false;
+  private updateRotBtn(force = false) {
+    const d = item(this.inv.heldId());
+    const show = !!d?.block && this.running;
+    if (show !== this.rotShown || force) {
+      this.rotShown = show;
+      $('bRot').classList.toggle('hidden', !show);
+      $('bRot').innerHTML = `↻<small>${BUILD_MODES[this.buildMode]}</small>`;
+    }
+  }
+  /** Transparent preview of where the held panel will go. */
+  private updateGhost() {
+    this.updateRotBtn();
+    const d = item(this.inv.heldId());
+    const pl = d?.block && !this.paused && this.running ? this.planBlock(d.block as BK) : null;
+    const g = this.ghostMesh;
+    if (!pl) { g.visible = false; this.ghostKey = ''; return; }
+    const key = `${pl.st.id}|${pl.i},${pl.j},${pl.k},${pl.a},${d!.block}`;
+    if (key !== this.ghostKey) { this.ghostKey = key; g.geometry.dispose(); g.geometry = this.blocks.ghost(pl.st, pl.i, pl.k, pl.a, pl.cells); }
+    (g.material as THREE.MeshBasicMaterial).color.set(pl.err ? 0xff5040 : 0xfff2c0);
+    g.visible = true;
   }
 
   private breakBlock(c: Cell, cr: boolean) {
@@ -1246,6 +1300,10 @@ export class Game {
     this.input.bindButton($('bDown'), 'down');
     this.input.bindButton($('bDig'), 'dig');
     this.input.bindButton($('bUse'), 'use');
+    const rb = $('bRot');
+    rb.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); this.cycleBuildMode(); });
+    rb.addEventListener('touchstart', e => e.stopPropagation(), { passive: true });
+    window.addEventListener('keydown', e => { if (e.code === 'KeyR' && this.running && !this.paused && !(e.target instanceof HTMLInputElement)) this.cycleBuildMode(); });
     $('bFly').addEventListener('click', () => this.toggleFly());
     $('bCam').addEventListener('click', () => this.cycleCamera());
     window.addEventListener('keydown', e => { if (e.code === 'F5' || e.code === 'KeyV') { e.preventDefault(); if (this.running) this.cycleCamera(); } });

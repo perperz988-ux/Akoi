@@ -29,6 +29,7 @@ export function buildDOM(root: HTMLElement) {
     <div class="rb" id="bDown">⤓</div>
     <div class="rb" id="bDig">⛏</div>
     <div class="rb" id="bUse">✋</div>
+    <div class="rb hidden" id="bRot">↻<small>Auto</small></div>
   </div>
   <div id="nav" class="hidden"><span id="navArrow">⬆</span><div><b id="navName"></b><small id="navDist"></small></div><button id="navX">✕</button></div>
   <div id="camui" class="hidden">
