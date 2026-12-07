@@ -157,6 +157,8 @@ export class Mobs {
 
   name(m: Mob) { return MOBS[m.type].name; }
 
+  /** Places where animals and monsters must not appear (cities). */
+  noSpawn: (p: THREE.Vector3) => boolean = () => false;
   spawn(type: MobType, p: THREE.Vector3, hp?: number): Mob {
     const { g, legs, body } = build(type);
     caster(g);
@@ -218,13 +220,13 @@ export class Mobs {
     if (spawnOk && Math.random() < dt * 0.8) {
       if (passive < 9 && !playerUnderground) {
         const s = this.findSpot(player, 24, 60);
-        if (s) { const opts = BY_BIOME[s.biome]; if (opts) { const t = opts[Math.floor(Math.random() * opts.length)]; const n = t === MobType.HEN || t === MobType.WOOLY || t === MobType.PENGUIN ? 2 : 1; for (let k = 0; k < n; k++) this.spawn(t, s.pos.clone().addScaledVector(new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5), 2)); } }
+        if (s && !this.noSpawn(s.pos)) { const opts = BY_BIOME[s.biome]; if (opts) { const t = opts[Math.floor(Math.random() * opts.length)]; const n = t === MobType.HEN || t === MobType.WOOLY || t === MobType.PENGUIN ? 2 : 1; for (let k = 0; k < n; k++) this.spawn(t, s.pos.clone().addScaledVector(new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5), 2)); } }
       }
       if (fish < 6) { const s = this.findSpot(player, 10, 45, true); if (s) this.spawn(MobType.FISH, s.pos); }
       if (hostileOn && hostile < 6) {
         if (dayAtPlayer < 0.25 && !playerUnderground) {
           const s = this.findSpot(player, 22, 45);
-          if (s) this.spawn(s.biome === Biome.SWAMP ? MobType.SLIME : Math.random() < 0.65 ? MobType.SHADE : MobType.SPIDER, s.pos);
+          if (s && !this.noSpawn(s.pos)) this.spawn(s.biome === Biome.SWAMP ? MobType.SLIME : Math.random() < 0.65 ? MobType.SHADE : MobType.SPIDER, s.pos);
         }
         if (playerUnderground) { const c = this.findCaveSpot(player); if (c) this.spawn([MobType.SPIDER, MobType.SLIME, MobType.SHADE][Math.floor(Math.random() * 3)], c); }
       }

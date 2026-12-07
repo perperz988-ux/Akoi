@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { World, Chunk, chunkKey } from './world';
 import { meshChunk } from './mesher';
 import { buildFlora, TREE_INFO, TREE_NAMES, TT, setTreeBlockers } from './flora';
-import { City, planCities, buildCity, cityAreas, cityRadius } from './cities';
+import { City, planCities, cityAreas, cityRadius } from './cities';
+import { ModernCities } from './modern';
 import { SEA_R, CHUNK, DAY_LENGTH, ATMO_H, CORE_R } from './config';
 import { BIOME_NAMES, Biome, M, MATS } from './terrain';
 import { Player } from './player';
@@ -73,6 +74,7 @@ export class Game {
   blocks = new Blocks();
   buildMode = 0;
   cities: City[] = [];
+  modern: ModernCities | null = null;
   private cityCheck = 0;
   private inCity?: string;
   private ghostMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xfff2c0, transparent: true, opacity: 0.38, depthWrite: false }));
@@ -120,7 +122,7 @@ export class Game {
   private saveT = 0;
   private lastFrame = 0;
   private spaceShown = false;
-  private target: { kind: 'none' | 'terrain' | 'tree' | 'mob' | 'block'; p: THREE.Vector3; n: THREE.Vector3; d: number; tree?: any; mob?: any; cell?: Cell } = { kind: 'none', p: new THREE.Vector3(), n: new THREE.Vector3(), d: 0 };
+  private target: { kind: 'none' | 'terrain' | 'tree' | 'mob' | 'block' | 'city'; p: THREE.Vector3; n: THREE.Vector3; d: number; tree?: any; mob?: any; cell?: Cell } = { kind: 'none', p: new THREE.Vector3(), n: new THREE.Vector3(), d: 0 };
 
   constructor(public canvas: HTMLCanvasElement, settings: Settings) {
     this.settings = settings;
@@ -219,7 +221,7 @@ export class Game {
     this.scene.add(this.mobs.group);
     this.player.onLand = s => this.onLand(s);
     this.player.onStep = () => this.sfx.step(false);
-    this.player.extraCollide = (pos, vel) => this.blocks.collide(pos, vel);
+    this.player.extraCollide = (pos, vel) => { const a = this.blocks.collide(pos, vel); const b = this.modern?.collide(pos, vel) ?? false; return a || b; };
     progress(0.05, 'Esculpiendo continentes…');
     await tick();
     const land = buildLandMap(this.world.terrain);
@@ -263,7 +265,16 @@ export class Game {
     await tick();
     this.cities = planCities(this.world.terrain, meta.seed, this.spawn);
     setTreeBlockers(cityAreas(this.cities));
-    this.buildNearCities();
+    this.mobs.noSpawn = p => !!this.cityAt(p);
+    this.modern = new ModernCities(this.world.terrain, this.cities);
+    this.scene.add(this.modern.group);
+    this.modern.update(0, this.player.pos, true);
+    // a new world starts looking at the nearest city
+    if (!saved && this.cities[0] && this.cities[0].dir.angleTo(this.player.pos) * SEA_R < 400) {
+      const up = this.player.pos.clone().normalize(), to = this.cities[0].dir.clone().sub(up);
+      const f = to.addScaledVector(up, -to.dot(up)).normalize();
+      this.player.fwd.copy(f); this.player.right.crossVectors(f, up).normalize(); this.player.pitch = 0.05;
+    }
     progress(0.6, 'Generando terreno cercano…');
     // synchronous initial load around the player
     this.streamChunks(true);
@@ -387,6 +398,7 @@ export class Game {
     for (const t of this.torches) this.torchGroup.remove(t.obj);
     this.torches = [];
     this.blocks.clear(); this.blocks.update();
+    if (this.modern) { this.modern.clear(); this.scene.remove(this.modern.group); this.modern = null; }
     [this.ocean, this.lod].forEach(o => { if (o) { this.scene.remove(o); o.geometry.dispose(); } });
     if (this.clouds) { this.scene.remove(this.clouds); this.clouds.traverse(o => (o as THREE.Mesh).geometry?.dispose()); }
   }
@@ -753,8 +765,9 @@ export class Game {
     this.updateTarget();
     this.interact(dt);
     this.updateGhost();
+    this.modern?.update(dt, this.player.pos);
     if ((this.cityCheck -= dt) < 0) {
-      this.cityCheck = 1; this.buildNearCities();
+      this.cityCheck = 1;
       const cc = this.cityAt(this.player.pos);
       if (cc?.id !== this.inCity) { this.inCity = cc?.id; if (cc) toast(`🏙 Bienvenido a ${cc.name}`); }
     }
@@ -918,7 +931,9 @@ export class Game {
       best = hit;
     }
     const bh = this.blocks.raycast(o, d, best);
-    if (bh && bh.t < best) { tg.kind = 'block'; tg.d = bh.t; tg.p.copy(bh.p); tg.n.copy(bh.n); tg.cell = bh.cell; }
+    if (bh && bh.t < best) { tg.kind = 'block'; tg.d = bh.t; tg.p.copy(bh.p); tg.n.copy(bh.n); tg.cell = bh.cell; best = bh.t; }
+    const ch = this.modern?.raycast(o, d, best);
+    if (ch && ch.t < best) { tg.kind = 'city'; tg.d = ch.t; tg.p.copy(o).addScaledVector(d, ch.t); tg.n.copy(ch.n); best = ch.t; }
     // brush preview
     const held = item(this.inv.heldId());
     this.brush.visible = false; // no wireframe sphere: the dig/place spot is shown by the crosshair only
@@ -935,6 +950,7 @@ export class Game {
     else if (tg.kind === 'tree') label = TREE_NAMES[tg.tree.type];
     else if (tg.kind === 'terrain') label = MATS[this.materialAt(tg.p)].name;
     else if (tg.kind === 'block') label = BLOCK_NAMES[tg.cell!.t];
+    else if (tg.kind === 'city') label = tg.n.dot(tg.p.clone().normalize()) > 0.7 ? 'Calle' : 'Edificio';
     $('target').textContent = label;
   }
 
@@ -1005,8 +1021,8 @@ export class Game {
       if (hd?.food !== undefined) { this.eat(hd.id, hd.food, cr); return; }
       if (tg.kind === 'tree' && tg.tree.type === TT.BERRY) { this.chop(tg.tree, cr); return; }
       if (tg.kind === 'block' && tg.cell!.door) { this.useDoor(tg.cell!); return; }
-      if ((tg.kind === 'terrain' || tg.kind === 'block') && hd?.block) { this.placeBlock(hd.block as BK, cr); return; }
-      if ((tg.kind === 'terrain' || tg.kind === 'block') && hd?.id === I.TORCH) {
+      if ((tg.kind === 'terrain' || tg.kind === 'block' || tg.kind === 'city') && hd?.block) { this.placeBlock(hd.block as BK, cr); return; }
+      if ((tg.kind === 'terrain' || tg.kind === 'block' || tg.kind === 'city') && hd?.id === I.TORCH) {
         const p = tg.p.clone().addScaledVector(tg.n, 0.05);
         this.addTorch(p.x, p.y, p.z); this.sfx.place();
         if (net.active) net.send({ t: 'torch', x: p.x, y: p.y, z: p.z });
@@ -1039,7 +1055,7 @@ export class Game {
     const tg = this.target, B = this.blocks, p = this.player;
     const door = (t as number) === 5 ? 1 : 0; // "Puerta": a door frame with its door
     if (door) t = BK.DOOR;
-    if (tg.kind !== 'terrain' && tg.kind !== 'block') return null;
+    if (tg.kind !== 'terrain' && tg.kind !== 'block' && tg.kind !== 'city') return null;
     const q = tg.p.clone().addScaledVector(tg.n, 0.05);
     let st = tg.kind === 'block' ? tg.cell!.s : B.siteNear(q);
     if (!st) { const g = tg.p.clone(); st = B.makeSite(g.setLength(g.length() - 0.15), p.fwd); }
@@ -1087,17 +1103,6 @@ export class Game {
     if (!cr) this.inv.consumeHeld();
   }
 
-  /** Builds the cities you are getting close to (once per world). */
-  private buildNearCities() {
-    const p = this.player.pos;
-    for (const c of this.cities) {
-      if (this.blocks.gen.has(c.id)) continue;
-      if (c.dir.angleTo(p) * SEA_R > 520) continue;
-      const lamps = buildCity(this.blocks, this.world.terrain, c);
-      this.blocks.gen.add(c.id);
-      for (const l of lamps) this.addTorch(l.x, l.y, l.z);
-    }
-  }
   /** The city you are in, if any. */
   cityAt(p: THREE.Vector3) { return this.cities.find(c => c.dir.angleTo(p) * SEA_R < cityRadius(c)); }
 

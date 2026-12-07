@@ -65,7 +65,7 @@ mvPosition = viewMatrix * mvPosition;
 gl_Position = projectionMatrix * mvPosition;
 `;
 
-const LIGHT_FN = /* glsl */`
+export const LIGHT_FN = /* glsl */`
 uniform vec3 uSun; uniform vec3 uCam; uniform vec3 uFog; uniform float uFogD; uniform float uNV; uniform float uTime;
 uniform vec4 uL[8]; uniform int uLN;
 uniform sampler2D uShadow; uniform mat4 uShadowM; uniform float uShadowOn; uniform float uShadowTexel;
