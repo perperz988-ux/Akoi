@@ -16,6 +16,7 @@ import { Sfx } from './audio';
 import { Shadows, caster } from './shadows';
 import { $, slotHTML, toast, show, hide } from './ui';
 import { itemIcon } from './textures';
+import { Phone, gameDate, hhmm, timeForHour } from './phone';
 import { buildAvatar, buildFPArm, animateAvatar, loadSkinTexture, currentSkinURL, Avatar, nameTag, playerName } from './skin';
 
 export type Mode = 'survival' | 'creative';
@@ -69,7 +70,9 @@ export class Game {
   private lastStream = new THREE.Vector3(1e9, 0, 0);
   private streamT = 0;
   private brush: THREE.Mesh;
-  private hand = new THREE.Group();
+  hand = new THREE.Group();
+  phone!: Phone;
+  photoMode = false;
   private fpArm: THREE.Group | null = null;
   private avatar!: Avatar;
   private avatarItem: THREE.Object3D | null = null;
@@ -118,7 +121,8 @@ export class Game {
     this.particles.frustumCulled = false; this.scene.add(this.particles);
 
     this.bindHUD();
-    this.inv.onChange = () => this.renderHotbar();
+    this.inv.onChange = () => { this.ensurePhone(); this.renderHotbar(); };
+    this.phone = new Phone(this);
   }
 
   /** Loads a 64×64 skin and rebuilds the character + first-person arm. */
@@ -210,10 +214,10 @@ export class Game {
       this.spawn.copy(sp);
       this.player.spawnAt(sp);
       const lon = Math.atan2(sp.z, sp.x);
-      this.time = ((lon + 0.6) / (Math.PI * 2)) * DAY_LENGTH; // mid-morning
+      this.time = timeForHour(0, sp, 8.5); // day 1, 08:30 local time
       this.health = 20; this.hunger = 20;
       if (meta.mode === 'creative') this.fillCreativeHotbar();
-      else this.inv.load([]);
+      else { const a: any[] = new Array(36).fill(null); a[8] = { id: I.PHONE, n: 1 }; this.inv.load(a); }
     }
     progress(0.6, 'Generando terreno cercano…');
     // synchronous initial load around the player
@@ -296,11 +300,32 @@ export class Game {
   }
 
   fillCreativeHotbar() {
-    const ids = [M.GRASS, M.DIRT, M.STONE, M.SAND, M.WOOD, M.PLANKS, M.BRICK, M.GLASSY, I.TORCH];
-    this.inv.load(ids.map(id => ({ id, n: 99 })));
+    const ids = [M.GRASS, M.DIRT, M.STONE, M.SAND, M.WOOD, M.PLANKS, M.BRICK, I.TORCH, I.PHONE];
+    this.inv.load(ids.map(id => ({ id, n: id === I.PHONE ? 1 : 99 })));
+  }
+
+  /** Every player always carries a phone (any mode). */
+  ensurePhone() {
+    if (this.inv.count(I.PHONE)) return;
+    const s = this.inv.slots;
+    let i = -1;
+    for (let k = 8; k >= 0 && i < 0; k--) if (!s[k]) i = k;
+    if (i < 0) i = s.findIndex((x, k) => k >= 9 && !x);
+    if (i < 0) i = 35;
+    s[i] = { id: I.PHONE, n: 1 };
+    this.inv.onChange?.();
+  }
+
+  /** Teleports (creative): loads the terrain there and lands on it. */
+  teleportTo(p: THREE.Vector3 | null, msg: string) {
+    if (!p) { toast('No encontré ese lugar'); return; }
+    this.player.spawnAt(p); this.player.flying = this.meta.mode === 'creative'; this.applyMods();
+    if (p.length() < SEA_R + 200) { this.streamChunks(true); for (let i = 0; i < 200 && this.queue.length; i++) this.buildNext(); this.dropToGround(); }
+    hide('mod'); this.paused = false; toast(msg); this.sfx.whoosh();
   }
 
   stop() {
+    this.phone.cameraOff(false); this.phone.nav = null; hide('phone'); $('nav').classList.add('hidden');
     this.running = false;
     this.save();
     for (const c of this.world.chunks.values()) this.disposeChunk(c);
@@ -480,6 +505,7 @@ export class Game {
     this.mobs.update(dt, this.player.pos, dayP, !cr || this.mod.mobs, !cr, (d, from, who) => this.damage(d, `Te atacó: ${who}`, from), this.player.altitude() < 120 && (!cr || this.mod.mobs), underground);
     this.updateParticles(dt);
     this.updateTorches(dt);
+    this.phone.update(dt);
 
     // lights for standard materials (mobs, torches, hand)
     this.sunLight.position.copy(this.player.pos).addScaledVector(sun, 50);
@@ -556,7 +582,7 @@ export class Game {
     const s = Math.sin(this.swing * Math.PI);
     this.hand.position.set(0.3, -0.28 + Math.sin(p.bob * 2) * 0.015 - s * 0.05, -0.5 - s * 0.1);
     this.hand.rotation.set(0.1 - s * 0.9, 0.15, 0);
-    this.hand.visible = !this.paused && this.camMode === 0;
+    this.hand.visible = !this.paused && this.camMode === 0 && !this.photoMode;
     const hid = this.inv.heldId();
     if (hid !== this.handId) this.setHandItem(hid);
     $('waterfx').style.opacity = under ? '1' : '0';
@@ -580,13 +606,25 @@ export class Game {
       if (d.id === I.TORCH) { const f = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffb030 })); f.position.y = 0.22; g.add(f); }
       g.rotation.x = -0.7;
       o = g;
+    } else if (d.id === I.PHONE) {
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.15, 0.009), new THREE.MeshLambertMaterial({ color: 0x15181f })));
+      const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.066, 0.136), new THREE.MeshBasicMaterial({ color: 0x3d7dff }));
+      scr.position.z = 0.0047; g.add(scr);
+      const cam = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.003, 10), new THREE.MeshBasicMaterial({ color: 0x050505 }));
+      cam.rotation.x = Math.PI / 2; cam.position.set(-0.022, 0.055, -0.006); g.add(cam);
+      g.rotation.set(-0.35, -0.35, -0.1);
+      o = g;
     } else o = new THREE.Mesh(new THREE.IcosahedronGeometry(0.07, 0), new THREE.MeshLambertMaterial({ color: d.color }));
     o.position.set(0, 0.05, -0.32);
+    if (d.id === I.PHONE) o.position.set(-0.02, 0.02, -0.24);
     this.hand.add(o); this.handItem = o;
     // third-person copy in the character's right hand
     const o2 = o.clone(); o2.position.set(0, 0, 0.05); o2.rotation.set(d.tool ? Math.PI / 2 : 0, 0, 0); o2.scale.setScalar(1.6);
     this.avatar.hand.add(o2); this.avatarItem = o2;
   }
+
+  renderNow() { this.render(); }
 
   private render() {
     this.renderer.render(this.scene, this.camera);
@@ -651,6 +689,7 @@ export class Game {
     const held = this.inv.held();
     const hd = item(held?.id ?? 0);
     let progress = 0;
+    if (this.photoMode) { this.input.useQueued = false; $('digarc').setAttribute('stroke-dashoffset', '119.4'); return; }
     if (this.input.digging && tg.kind !== 'none') {
       if (tg.kind === 'mob') { if (this.actCd <= 0) this.attack(tg.mob); }
       else if (tg.kind === 'tree') {
@@ -681,6 +720,7 @@ export class Game {
       this.input.useQueued = false;
       this.swing = 1;
       if (tg.kind === 'mob') { this.attack(tg.mob); return; }
+      if (hd?.id === I.PHONE) { this.phone.open(); return; }
       if (hd?.food !== undefined) { this.eat(hd.id, hd.food, cr); return; }
       if (tg.kind === 'tree' && tg.tree.type === TT.BERRY) { this.chop(tg.tree, cr); return; }
       if (tg.kind === 'terrain' && hd?.id === I.TORCH) {
@@ -889,6 +929,7 @@ export class Game {
     this.streamChunks(true);
     while (this.queue.length) this.buildNext();
     this.dropToGround();
+    this.ensurePhone();
     this.paused = false;
   }
 
@@ -932,11 +973,10 @@ export class Game {
     const r = p.pos.length();
     const s = this.world.terrain.surface(p.pos.x / r, p.pos.y / r, p.pos.z / r);
     const lon = Math.atan2(p.pos.z, p.pos.x);
-    const a = (this.time / DAY_LENGTH) * Math.PI * 2;
-    let hour = 12 + ((a - lon) / (Math.PI * 2)) * 24; hour = ((hour % 24) + 24) % 24;
-    const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60);
-    const lat = Math.asin(p.pos.y / r) * 180 / Math.PI, lonD = lon * 180 / Math.PI;
-    $('info').innerHTML = `<b>${BIOME_NAMES[s.biome]}</b><br/>Altitud ${alt.toFixed(0)} m · ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}<br/>` +
+    const gd = gameDate(this.time, p.pos);
+    // longitude shown so that "east" is on your right when you face north (as on the in-game map)
+    const lat = Math.asin(p.pos.y / r) * 180 / Math.PI, lonD = -lon * 180 / Math.PI;
+    $('info').innerHTML = `<b>${BIOME_NAMES[s.biome]}</b><br/>Altitud ${alt.toFixed(0)} m · ${hhmm(gd)} · Día ${gd.day}<br/>` +
       `${Math.abs(lat).toFixed(1)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lonD).toFixed(1)}°${lonD >= 0 ? 'E' : 'O'}` +
       (this.settings.fps ? `<br/>${this.fps} FPS · ${this.world.chunks.size} chunks` : '') +
       (p.flying ? `<br/>✈ Volando${this.mod.ultra ? ' ULTRA x' + this.mod.flySpeed : ''}` : '');
@@ -954,8 +994,9 @@ export class Game {
     if (!this.running) return;
     this.paused = true; this.input.release();
     const cr = this.meta.mode === 'creative';
-    const tabs = cr ? [['mat', 'Materiales'], ['tools', 'Herramientas'], ['misc', 'Objetos y comida'], ['bag', 'Mochila']] : [['bag', 'Mochila'], ['craft', 'Fabricar']];
+    const tabs = cr ? [['mat', 'Materiales'], ['tools', 'Herramientas'], ['misc', 'Objetos y comida'], ['bag', 'Mochila'], ['phone', '📱 Teléfono']] : [['bag', 'Mochila'], ['craft', 'Fabricar'], ['phone', '📱 Teléfono']];
     const cur = tab ?? tabs[0][0];
+    if (cur === 'phone') { hide('inv'); this.phone.open(); return; }
     $('invTitle').textContent = cr ? 'Creativo' : 'Inventario';
     $('invTabs').innerHTML = tabs.map(([k, n]) => `<button data-t="${k}" class="${k === cur ? 'on' : ''}">${n}</button>`).join('');
     $('invTabs').querySelectorAll('button').forEach(b => b.addEventListener('click', () => this.openInventory((b as HTMLElement).dataset.t)));
@@ -1058,16 +1099,10 @@ export class Game {
       if (m.ultra) { hide('mod'); this.paused = false; toast('🚀 Vuelo ultra: mira hacia arriba y avanza'); }
     });
     const hr = $<HTMLInputElement>('mHour');
-    const lon = Math.atan2(this.player.pos.z, this.player.pos.x);
-    const curHour = ((12 + (((this.time / DAY_LENGTH) * Math.PI * 2 - lon) / (Math.PI * 2)) * 24) % 24 + 24) % 24;
+    const curHour = gameDate(this.time, this.player.pos).frac * 24;
     hr.value = String(curHour); $('mvHour').textContent = curHour.toFixed(1) + ' h';
-    hr.addEventListener('input', () => { const h = +hr.value; this.time = (((h - 12) / 24) * Math.PI * 2 + lon) / (Math.PI * 2) * DAY_LENGTH; $('mvHour').textContent = h.toFixed(1) + ' h'; });
-    const tp = (p: THREE.Vector3 | null, msg: string) => {
-      if (!p) { toast('No encontré ese lugar'); return; }
-      this.player.spawnAt(p); this.player.flying = true; this.applyMods();
-      if (p.length() < SEA_R + 200) { this.streamChunks(true); for (let i = 0; i < 200 && this.queue.length; i++) this.buildNext(); this.dropToGround(); }
-      hide('mod'); this.paused = false; toast(msg); this.sfx.whoosh();
-    };
+    hr.addEventListener('input', () => { const h = Math.min(23.99, +hr.value); this.time = timeForHour(this.time, this.player.pos, h); $('mvHour').textContent = h.toFixed(1) + ' h'; });
+    const tp = (p: THREE.Vector3 | null, msg: string) => this.teleportTo(p, msg);
     $('mOrbit').addEventListener('click', () => { const p = this.player.pos.clone().setLength(SEA_R + 1400); this.player.spawnAt(p); this.player.pitch = -1.4; this.player.flying = true; m.ultra = true; this.applyMods(); hide('mod'); this.paused = false; toast('🛰 En órbita: mira el planeta'); });
     $('mSpawn').addEventListener('click', () => tp(this.spawn.clone(), 'Punto de inicio'));
     $('mAnti').addEventListener('click', () => tp(this.findBiomeSpot([Biome.PLAINS, Biome.FOREST, Biome.DESERT, Biome.SAVANNA, Biome.JUNGLE, Biome.TAIGA, Biome.BEACH, Biome.MOUNTAIN, Biome.TUNDRA, Biome.BIRCH, Biome.SWAMP], Date.now() % 9999, this.player.pos.clone().negate()), 'Al otro lado del planeta'));

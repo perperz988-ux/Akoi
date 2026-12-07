@@ -21,7 +21,7 @@ export const I = {
   WAXE: 114, SAXE: 115, IAXE: 116, DAXE: 117,
   WSHOVEL: 118, SSHOVEL: 119, ISHOVEL: 120, DSHOVEL: 121,
   WSWORD: 122, SSWORD: 123, ISWORD: 124, DSWORD: 125,
-  APPLE: 130, MEAT: 131, COOKED: 132, BERRIES: 133, BREAD: 134, TORCH: 135,
+  APPLE: 130, MEAT: 131, COOKED: 132, BERRIES: 133, BREAD: 134, TORCH: 135, PHONE: 140,
 } as const;
 
 const add = (d: ItemDef) => ITEMS.set(d.id, d);
@@ -36,6 +36,7 @@ add({ id: I.FLINT, name: 'Pedernal', stack: 99, color: 0x4a4a52, icon: 'gem' });
 add({ id: I.WHEAT, name: 'Trigo', stack: 99, color: 0xd8b85a, icon: 'stick' });
 add({ id: I.FIBER, name: 'Fibra vegetal', stack: 99, color: 0x7fae46, icon: 'stick' });
 add({ id: I.TORCH, name: 'Antorcha', stack: 99, color: 0xffb030, icon: 'torch' });
+add({ id: I.PHONE, name: 'Teléfono', stack: 1, color: 0x1b1f2a, icon: 'phone' });
 const TN = ['madera', 'piedra', 'hierro', 'diamante'];
 const TC = [0xa8834f, 0x8a8680, 0xe0e0e0, 0x5ee6e0];
 const SP = [2, 4, 6.5, 9], DUR = [60, 132, 251, 1562];

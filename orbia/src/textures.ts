@@ -123,6 +123,15 @@ export function itemIcon(id: number): string {
         if (d.id === 16) { g.shadowColor = '#ffd070'; g.shadowBlur = 12; g.fill(); }
         break;
       }
+      case 'phone': {
+        g.fillStyle = '#15181f'; g.beginPath(); if ((g as any).roundRect) (g as any).roundRect(13, 4, 22, 40, 5); else g.rect(13, 4, 22, 40); g.fill();
+        const gr = g.createLinearGradient(15, 8, 33, 40); gr.addColorStop(0, '#4f8cff'); gr.addColorStop(1, '#19c2a0');
+        g.fillStyle = gr; g.fillRect(15.5, 8, 17, 31);
+        g.fillStyle = 'rgba(255,255,255,.85)'; for (let k = 0; k < 4; k++) g.fillRect(17.5 + (k % 2) * 7.5, 18 + Math.floor(k / 2) * 8, 5, 5);
+        g.fillStyle = '#fff'; g.fillRect(18, 11, 12, 3);
+        g.fillStyle = '#555'; g.fillRect(21, 41, 6, 1.5);
+        break;
+      }
       case 'stick': g.strokeStyle = hex(col); g.lineWidth = 5; g.beginPath(); g.moveTo(12, 38); g.lineTo(36, 10); g.stroke(); break;
       case 'lump': g.fillStyle = hex(col); g.beginPath(); g.moveTo(10, 30); g.lineTo(18, 12); g.lineTo(34, 10); g.lineTo(40, 28); g.lineTo(28, 40); g.closePath(); g.fill(); g.fillStyle = hex(col, 1.4); g.fillRect(20, 16, 6, 4); break;
       case 'ingot': g.fillStyle = hex(col, 0.8); g.beginPath(); g.moveTo(6, 32); g.lineTo(14, 20); g.lineTo(42, 20); g.lineTo(42, 32); g.closePath(); g.fill(); g.fillStyle = hex(col, 1.15); g.fillRect(14, 20, 28, 6); break;

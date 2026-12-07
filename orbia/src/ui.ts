@@ -30,6 +30,18 @@ export function buildDOM(root: HTMLElement) {
     <div class="rb" id="bDig">⛏</div>
     <div class="rb" id="bUse">✋</div>
   </div>
+  <div id="nav" class="hidden"><span id="navArrow">⬆</span><div><b id="navName"></b><small id="navDist"></small></div><button id="navX">✕</button></div>
+  <div id="camui" class="hidden">
+    <div class="cam-frame"><i></i><i></i><i></i><i></i></div>
+    <div id="camFlash"></div>
+    <div class="cam-bar">
+      <button id="camExit" class="cam-s">✕</button>
+      <button id="camThumb" class="cam-s cam-thumb">🖼</button>
+      <button id="camShot" class="cam-shot" aria-label="Hacer foto"></button>
+      <button id="camFlip" class="cam-s" title="Selfie">🔄</button>
+      <div class="cam-zoom"><input type="range" id="camZoom" min="1" max="4" step="0.1" value="1"/><small id="camZv">1.0×</small></div>
+    </div>
+  </div>
   <div id="toast"></div>
   <div id="vignette"></div>
   <div id="waterfx"></div>
@@ -118,7 +130,7 @@ export function buildDOM(root: HTMLElement) {
   <b>Teléfono:</b> joystick a la izquierda (empújalo al borde para correr) · desliza a la derecha para mirar ·
   <b>toca</b> para colocar/usar/atacar · <b>mantén</b> para excavar · ⤒ saltar/nadar/subir · ⤓ bajar ·
   doble toque en ⤒ para volar (creativo).<br/>
-  <b>PC:</b> WASD, ratón, clic izq. excavar, clic der. colocar, Espacio, C bajar, F volar, V cámara, E inventario, M mod menu, 1-9 barra.<br/><b>👁</b> cambia entre primera persona, tercera persona y vista frontal para ver tu skin.<br/>
+  <b>PC:</b> WASD, ratón, clic izq. excavar, clic der. colocar, Espacio, C bajar, F volar, V cámara, E inventario, P teléfono, M mod menu, 1-9 barra.<br/><b>📱 Teléfono:</b> llévalo en la barra y pulsa ✋ (o pestaña Teléfono del inventario): Mapas, Cámara, Fotos y Reloj con la fecha del juego.<br/><b>👁</b> cambia entre primera persona, tercera persona y vista frontal para ver tu skin.<br/>
   <b>El planeta es redondo:</b> la gravedad apunta al centro. Camina en línea recta y darás la vuelta al mundo.
   Excava esferas de terreno y construye esculpiendo materiales.</p>
 </div></div>
@@ -133,6 +145,12 @@ export function buildDOM(root: HTMLElement) {
   <h2><span>⚡ MOD MENU</span> <button class="close" data-close="mod">✕</button></h2>
   <div id="modBody"></div>
 </div></div>
+
+<div id="phone" class="screen hidden"><div class="phone">
+  <div class="ph-status"><span id="phTime">12:00</span><span class="ph-cam"></span><span>📶 🔋</span></div>
+  <div class="ph-body" id="phBody"></div>
+  <button class="ph-homebar" id="phHome" aria-label="Inicio"></button>
+</div><button class="close ph-x" id="phClose">✕</button></div>
 
 <div id="death" class="screen hidden" style="background:rgba(80,0,0,.55)"><div class="panel" style="width:min(88vw,380px);text-align:center">
   <h2 style="justify-content:center">Has muerto</h2>

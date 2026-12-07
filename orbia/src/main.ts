@@ -2,6 +2,7 @@ import './style.css';
 import { buildDOM, $, show, hide, toast } from './ui';
 import { Game, DEFAULT_SETTINGS, Settings, WorldMeta, Mode } from './game';
 import { hashString } from './noise';
+import { deleteWorldPhotos } from './phone';
 import { currentSkinURL, skinPreview, skinLibrary, saveSkinLibrary, selectedSkinId, normalizeSkin, playerName } from './skin';
 
 buildDOM($('app'));
@@ -40,6 +41,8 @@ function renderWorlds() {
     if (!armed(b, '¿Seguro?')) return;
     localStorage.setItem('orbia.index', JSON.stringify(worlds().filter(x => x.id !== b.dataset.del)));
     localStorage.removeItem('orbia.w.' + b.dataset.del);
+    for (const k of ['orbia.pins.', 'orbia.wall.']) localStorage.removeItem(k + b.dataset.del);
+    deleteWorldPhotos(b.dataset.del!);
     renderWorlds();
   }));
 }
@@ -208,6 +211,9 @@ for (const id of ['inv', 'mod', 'pause']) {
 
 window.addEventListener('keydown', e => {
   if (!game.running) return;
+  if (e.code === 'KeyP' && !(e.target instanceof HTMLInputElement)) { if (game.phone.isOpen) game.phone.close(); else if (!game.paused || game.phone.camOn) game.phone.open(); return; }
+  if (e.code === 'Escape' && game.phone.camOn) { game.phone.cameraOff(true); return; }
+  if (e.code === 'Escape' && game.phone.isOpen) { game.phone.close(); return; }
   if (e.code === 'Escape') { if (!$('inv').classList.contains('hidden')) hide('inv'); else if (!$('mod').classList.contains('hidden')) hide('mod'); else if ($('pause').classList.contains('hidden')) pause(); else hide('pause'); }
   if (e.code === 'KeyE') { if ($('inv').classList.contains('hidden')) { document.exitPointerLock?.(); game.openInventory(); } else hide('inv'); }
   if (e.code === 'KeyM' && game.meta.mode === 'creative') { if ($('mod').classList.contains('hidden')) { document.exitPointerLock?.(); game.openMod(); } else hide('mod'); }
