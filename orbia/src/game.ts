@@ -532,7 +532,7 @@ export class Game {
         if (!this.running || !m.s || !Array.isArray(m.c)) return;
         const st = this.blocks.siteFrom(m.s); const [i, j, k, t, rot] = m.c.map((x: any) => x | 0);
         if (m.a) this.blocks.add(st, i, j, k, t as BK, rot);
-        else { const c = this.blocks.get(st, i, j, k); if (c) this.blocks.remove(c); }
+        else { const c = this.blocks.get(st, i, j, k, rot); if (c) this.blocks.remove(c); }
         return;
       }
       case 'time': if (net.role === 'guest' && this.running) this.time = +m.time; return;
@@ -826,7 +826,7 @@ export class Game {
     if (this.avatarItem) { this.avatarItem.parent?.remove(this.avatarItem); this.avatarItem = null; }
     const d = item(id); if (!d) return;
     let o: THREE.Object3D;
-    if (d.block) { o = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), new THREE.MeshLambertMaterial({ map: (() => { const tx = new THREE.TextureLoader().load(itemIcon(d.id)); tx.colorSpace = THREE.SRGBColorSpace; return tx; })() })); o.rotation.set(0.35, 0.6, 0); }
+    if (d.block) { o = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.17, 0.018), new THREE.MeshLambertMaterial({ map: (() => { const tx = new THREE.TextureLoader().load(itemIcon(d.id)); tx.colorSpace = THREE.SRGBColorSpace; return tx; })() })); o.rotation.set(0.1, 0.9, 0); }
     else if (d.mat) { o = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), new THREE.MeshLambertMaterial({ color: d.color, emissive: d.mat === M.LAMP ? 0x806020 : 0 })); o.rotation.set(0.35, 0.6, 0); }
     else if (d.id === I.ROCKET) {
       const g = new THREE.Group();
@@ -1006,30 +1006,34 @@ export class Game {
     }
   }
 
-  /** Puts a wood block next to the face you are looking at (or on the ground, on a nearby build's grid). */
+  /** Puts a flat wood panel where you are looking: a wall across your view, or a floor when looking down/up. */
   private placeBlock(t: BK, cr: boolean) {
     const tg = this.target, B = this.blocks, p = this.player;
-    let st = tg.kind === 'block' ? tg.cell!.s : null, i: number, j: number, k: number;
-    if (st) {
-      const c = tg.cell!;
-      const nr = Math.round(tg.n.dot(st.r)), nu = Math.round(tg.n.dot(st.u)), nf = Math.round(tg.n.dot(st.f));
-      i = c.i + nr; j = c.j + nu; k = c.k + nf;
-    } else {
-      const q = tg.p.clone().addScaledVector(tg.n, 0.05);
-      st = B.siteNear(q);
-      if (!st) { const g = tg.p.clone(); st = B.newSite(g.setLength(g.length() - 0.15), p.fwd); }
-      [i, j, k] = B.cellOf(st, q);
-    }
+    const q = tg.p.clone().addScaledVector(tg.n, 0.05);
+    let st = tg.kind === 'block' ? tg.cell!.s : B.siteNear(q);
+    if (!st) { const g = tg.p.clone(); st = B.newSite(g.setLength(g.length() - 0.15), p.fwd); }
+    const [x, y, z] = B.local(st, q);
     const lf = p.lookDir(new THREE.Vector3());
-    const rot = Math.abs(lf.dot(st.f)) >= Math.abs(lf.dot(st.r)) ? 0 : 1;
-    const cells: [number, BK][] = t === BK.DOOR ? [[j, BK.DOOR], [j + 1, BK.DOOR_TOP]] : [[j, t]];
-    for (const [jj, tt] of cells) {
-      if (B.get(st, i, jj, k)) { toast('Ahí ya hay un bloque'); return; }
-      if (!p.noclip && B.blocksBody(p.pos, 0.3, 1.8, st, i, jj, k, tt, rot)) { toast('Demasiado cerca de ti'); return; }
+    const lr = lf.dot(st.r), lu = lf.dot(st.u), lfw = lf.dot(st.f);
+    // floor/ceiling only for plain planks, when looking steeply down or up
+    let a = t === BK.PLANKS && Math.abs(lu) > 0.72 ? 2 : Math.abs(lfw) >= Math.abs(lr) ? 0 : 1;
+    let i: number, j: number, k: number;
+    if (a === 2) { i = Math.floor(x + 0.5); k = Math.floor(z + 0.5); j = Math.round(y - 0.05); }
+    else if (a === 0) { i = Math.floor(x + 0.5); k = Math.round(z + 0.5); j = Math.floor(y + 0.02); }
+    else { i = Math.round(x + 0.5); k = Math.floor(z + 0.5); j = Math.floor(y + 0.02); }
+    const parts = (jj: number): [number, BK][] => t === BK.DOOR ? [[jj, BK.DOOR], [jj + 1, BK.DOOR_TOP]] : [[jj, t]];
+    const free = () => parts(j).every(([jj]) => !B.get(st!, i, jj, k, a));
+    // aiming at the face of a panel that is already there: stack on top (walls) or extend forward (floors)
+    if (!free()) {
+      if (a === 2) { if (Math.abs(lr) > Math.abs(lfw)) i += Math.sign(lr); else k += Math.sign(lfw); }
+      else j += t === BK.DOOR ? 2 : 1;
     }
+    if (!free()) { toast('Ahí ya hay una tabla'); return; }
+    const cells = parts(j);
+    if (!p.noclip) for (const [jj, tt] of cells) if (B.blocksBody(p.pos, 0.3, 1.8, st, i, jj, k, tt, a)) { toast('Demasiado cerca de ti'); return; }
     for (const [jj, tt] of cells) {
-      B.add(st, i, jj, k, tt, rot);
-      if (net.active) net.send({ t: 'blk', a: 1, s: B.siteData(st), c: [i, jj, k, tt, rot] });
+      B.add(st, i, jj, k, tt, a);
+      if (net.active) net.send({ t: 'blk', a: 1, s: B.siteData(st), c: [i, jj, k, tt, a] });
     }
     this.sfx.place();
     if (!cr) this.inv.consumeHeld();
@@ -1037,7 +1041,7 @@ export class Game {
 
   private breakBlock(c: Cell, cr: boolean) {
     const B = this.blocks;
-    const p = B.toWorld(c.s, c.i, c.j, c.k, 0.5, 0.5, 0.5, new THREE.Vector3());
+    const p = B.toWorld(c.s, c.i, c.j, c.k, c.rot === 1 ? 0 : 0.5, c.rot === 2 ? 0.05 : 0.5, c.rot === 0 ? 0 : 0.5, new THREE.Vector3());
     const t = c.t === BK.DOOR_TOP ? BK.DOOR : c.t;
     if (net.active) {
       net.send({ t: 'blk', a: 0, s: B.siteData(c.s), c: [c.i, c.j, c.k, c.t, c.rot] });

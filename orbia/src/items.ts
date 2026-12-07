@@ -39,8 +39,8 @@ add({ id: I.FIBER, name: 'Fibra vegetal', stack: 99, color: 0x7fae46, icon: 'sti
 add({ id: I.TORCH, name: 'Antorcha', stack: 99, color: 0xffb030, icon: 'torch' });
 add({ id: I.PHONE, name: 'Teléfono', stack: 1, color: 0x1b1f2a, icon: 'phone' });
 add({ id: I.ROCKET, name: 'Cohete (a la Luna)', stack: 1, color: 0xe53935, icon: 'rocket' });
-add({ id: I.PLANK_BLOCK, name: 'Tablas de madera', stack: 99, color: 0xb88a58, icon: 'planks', block: 1 });
-add({ id: I.WINDOW_BLOCK, name: 'Tablas con ventana', stack: 99, color: 0xb88a58, icon: 'window', block: 2 });
+add({ id: I.PLANK_BLOCK, name: 'Pared de tablas', stack: 99, color: 0xb88a58, icon: 'planks', block: 1 });
+add({ id: I.WINDOW_BLOCK, name: 'Pared con ventana', stack: 99, color: 0xb88a58, icon: 'window', block: 2 });
 add({ id: I.DOOR_BLOCK, name: 'Marco de puerta', stack: 99, color: 0xb88a58, icon: 'doorframe', block: 3 });
 const TN = ['madera', 'piedra', 'hierro', 'diamante'];
 const TC = [0xa8834f, 0x8a8680, 0xe0e0e0, 0x5ee6e0];
