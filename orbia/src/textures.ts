@@ -123,6 +123,15 @@ export function itemIcon(id: number): string {
         if (d.id === 16) { g.shadowColor = '#ffd070'; g.shadowBlur = 12; g.fill(); }
         break;
       }
+      case 'rocket': {
+        g.save(); g.translate(24, 24); g.rotate(Math.PI / 4);
+        g.fillStyle = '#e53935'; g.beginPath(); g.moveTo(-9, 10); g.lineTo(-15, 18); g.lineTo(-6, 16); g.fill(); g.beginPath(); g.moveTo(9, 10); g.lineTo(15, 18); g.lineTo(6, 16); g.fill();
+        g.fillStyle = '#eceff1'; g.beginPath(); g.moveTo(0, -20); g.quadraticCurveTo(10, -8, 8, 14); g.lineTo(-8, 14); g.quadraticCurveTo(-10, -8, 0, -20); g.fill();
+        g.fillStyle = '#e53935'; g.beginPath(); g.moveTo(0, -20); g.quadraticCurveTo(6, -14, 6.5, -10); g.lineTo(-6.5, -10); g.quadraticCurveTo(-6, -14, 0, -20); g.fill();
+        g.fillStyle = '#4fc3f7'; g.beginPath(); g.arc(0, -2, 4, 0, 7); g.fill();
+        g.fillStyle = '#ffb030'; g.beginPath(); g.moveTo(-5, 15); g.lineTo(0, 24); g.lineTo(5, 15); g.fill();
+        g.restore(); break;
+      }
       case 'phone': {
         g.fillStyle = '#15181f'; g.beginPath(); if ((g as any).roundRect) (g as any).roundRect(13, 4, 22, 40, 5); else g.rect(13, 4, 22, 40); g.fill();
         const gr = g.createLinearGradient(15, 8, 33, 40); gr.addColorStop(0, '#4f8cff'); gr.addColorStop(1, '#19c2a0');

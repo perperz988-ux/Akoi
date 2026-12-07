@@ -21,7 +21,7 @@ export const I = {
   WAXE: 114, SAXE: 115, IAXE: 116, DAXE: 117,
   WSHOVEL: 118, SSHOVEL: 119, ISHOVEL: 120, DSHOVEL: 121,
   WSWORD: 122, SSWORD: 123, ISWORD: 124, DSWORD: 125,
-  APPLE: 130, MEAT: 131, COOKED: 132, BERRIES: 133, BREAD: 134, TORCH: 135, PHONE: 140,
+  APPLE: 130, MEAT: 131, COOKED: 132, BERRIES: 133, BREAD: 134, TORCH: 135, PHONE: 140, ROCKET: 141,
 } as const;
 
 const add = (d: ItemDef) => ITEMS.set(d.id, d);
@@ -37,6 +37,7 @@ add({ id: I.WHEAT, name: 'Trigo', stack: 99, color: 0xd8b85a, icon: 'stick' });
 add({ id: I.FIBER, name: 'Fibra vegetal', stack: 99, color: 0x7fae46, icon: 'stick' });
 add({ id: I.TORCH, name: 'Antorcha', stack: 99, color: 0xffb030, icon: 'torch' });
 add({ id: I.PHONE, name: 'Teléfono', stack: 1, color: 0x1b1f2a, icon: 'phone' });
+add({ id: I.ROCKET, name: 'Cohete (a la Luna)', stack: 1, color: 0xe53935, icon: 'rocket' });
 const TN = ['madera', 'piedra', 'hierro', 'diamante'];
 const TC = [0xa8834f, 0x8a8680, 0xe0e0e0, 0x5ee6e0];
 const SP = [2, 4, 6.5, 9], DUR = [60, 132, 251, 1562];
@@ -121,6 +122,7 @@ export const RECIPES: Recipe[] = [
   { out: I.DSHOVEL, n: 1, need: [[I.DIAMOND, 1], [I.STICK, 2]] },
   { out: I.DSWORD, n: 1, need: [[I.DIAMOND, 2], [I.STICK, 1]] },
   { out: M.LAMP, n: 2, need: [[M.GLASSY, 1], [I.GOLD, 1]] },
+  { out: I.ROCKET, n: 1, need: [[I.IRON, 6], [I.COAL, 4], [M.GLASSY, 2], [I.GOLD, 1]] },
 ];
 
 // Station requirement simplified for phones: furnace recipes need coal (already in the recipe) — no block needed.

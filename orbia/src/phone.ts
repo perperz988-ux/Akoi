@@ -202,7 +202,7 @@ export class Phone {
     body.innerHTML = `<div class="ph-wall" style="${bg}"></div>
       <div class="ph-homegrid">
         <div class="ph-widget"><div class="hw-time" id="hwTime">${hhmm(d)}</div><div id="hwDate">${dateLong(d)}</div>
-          <div class="hw-loc">📍 ${BIOME_NAMES[s.biome]} · 🪐 ${esc(this.g.planetName())}${(() => { const c = this.g.countries.at(p.pos); return c ? ` · ${c.emblem} ${esc(c.name)}` : ''; })()}</div>
+          <div class="hw-loc">📍 ${this.g.placeName()} · 🪐 ${esc(this.g.planetName())}${(() => { const c = this.g.countries.at(p.pos); return c ? ` · ${c.emblem} ${esc(c.name)}` : ''; })()}</div>
           ${net.active ? `<div class="hw-loc">👥 Partida local · ${net.peers().length + 1} jugadores</div>` : ''}
           ${this.nav ? `<div class="hw-loc">🧭 Ruta a ${this.nav.name}</div>` : ''}</div>
         <div class="ph-apps">
@@ -317,7 +317,7 @@ export class Phone {
     const photo: Photo = {
       id: Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), world: this.worldId,
       url: c.toDataURL('image/jpeg', 0.86), thumb: tc.toDataURL('image/jpeg', 0.7),
-      pos: p.toArray().map(x => +x.toFixed(1)), place: p.length() - SEA_R > 260 ? 'Espacio' : BIOME_NAMES[s.biome],
+      pos: p.toArray().map(x => +x.toFixed(1)), place: g.placeName().replace(/^\S+ (?=La Luna|Espacio)/, ''),
       when: `${dateShort(d)} · ${hhmm(d)} · Día ${d.day}`, real: Date.now(),
     };
     const persisted = await addPhoto(photo);

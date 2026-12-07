@@ -86,6 +86,7 @@ export class Social {
     const d = gameDate(g.time, p);
     const c = g.countries.at(p);
     const alt = r - SEA_R;
+    if (g.player.onMoon) return `Estás en la Luna, a ${(alt / 1000).toFixed(1)} km de ${g.planetName()}. Son las ${hhmm(d)} del ${dateLong(d).toLowerCase()}.`;
     return `${alt > 260 ? `Estás en el espacio, a ${(alt / 1000).toFixed(1)} km sobre ${g.planetName()}` : `Estás en ${BIOME_NAMES[s.biome].toLowerCase()}${c ? `, en el país ${c.name}` : ''}`}. Son las ${hhmm(d)} del ${dateLong(d).toLowerCase()}.`;
   }
   private botReply(q: string) {

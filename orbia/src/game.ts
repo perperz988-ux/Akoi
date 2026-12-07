@@ -11,7 +11,7 @@ import { Input } from './input';
 import { Mobs, MobType, MOBS } from './mobs';
 import { Inventory } from './inventory';
 import { ITEMS, I, item, mineDrop, digTime, canHarvest, RECIPES } from './items';
-import { U, terrainMaterial, floraMaterial, grassMaterial, oceanMesh, lodPlanet, skyDome, atmosphereShell, cloudLayer, moonMesh, setFogFromSky, buildLandMap } from './render';
+import { U, terrainMaterial, floraMaterial, grassMaterial, oceanMesh, lodPlanet, skyDome, atmosphereShell, cloudLayer, setFogFromSky, buildLandMap } from './render';
 import { Sfx } from './audio';
 import { Shadows, caster } from './shadows';
 import { $, slotHTML, toast, show, hide } from './ui';
@@ -20,6 +20,7 @@ import { Phone, gameDate, hhmm, timeForHour } from './phone';
 import { net, Msg } from './net';
 import { Social } from './chat';
 import { Countries, Country } from './countries';
+import { buildMoon, moonLandingSpot, upAt, MOON_C, MOON_R, MOON_SOI } from './moon';
 import { buildAvatar, buildFPArm, animateAvatar, loadSkinTexture, currentSkinURL, Avatar, nameTag, playerName } from './skin';
 
 export type Mode = 'survival' | 'creative';
@@ -66,7 +67,9 @@ export class Game {
   private lod!: THREE.Mesh;
   private clouds!: THREE.Mesh;
   private atmo = atmosphereShell();
-  private moon = moonMesh();
+  private moon = buildMoon();
+  /** Rocket trip in progress (autopilot between the planet and the Moon). */
+  private travel: { a: THREE.Vector3; b: THREE.Vector3; c1: THREE.Vector3; c2: THREE.Vector3; t: number; dur: number; toMoon: boolean } | null = null;
   private sunLight = new THREE.DirectionalLight(0xffffff, 1.2);
   private hemi = new THREE.HemisphereLight(0xbcd4ff, 0x4a3a2a, 0.5);
   private chunkGroup = new THREE.Group();
@@ -385,6 +388,63 @@ export class Game {
     } catch { toast('⚠ No se pudo guardar (almacenamiento lleno)'); return false; }
   }
 
+  // ------------------------------------------------------------------ Moon trips
+  placeName(): string {
+    const p = this.player.pos;
+    if (this.player.onMoon) return '🌕 La Luna';
+    if (p.length() - SEA_R > ATMO_H) return '🚀 Espacio';
+    const r = p.length(), s = this.world.terrain.surface(p.x / r, p.y / r, p.z / r);
+    return BIOME_NAMES[s.biome];
+  }
+
+  /** Rocket: flies you to the Moon, or back home when you are on it. */
+  launchRocket() {
+    if (this.travel) return;
+    const p = this.player, toMoon = !p.onMoon;
+    const a = p.pos.clone();
+    const b = toMoon ? moonLandingSpot(Math.floor(Math.random() * 1000)) : this.spawn.clone().setLength(this.spawn.length() + 2);
+    const upA = upAt(a), upB = upAt(b);
+    const span = a.distanceTo(b);
+    this.travel = { a, b, c1: a.clone().addScaledVector(upA, span * 0.45), c2: b.clone().addScaledVector(upB, span * 0.35), t: 0, dur: 9, toMoon };
+    p.flying = true; this.input.release();
+    this.sfx.whoosh(); setTimeout(() => this.sfx.whoosh(), 400);
+    toast(toMoon ? '🚀 ¡Despegue! Rumbo a la Luna' : `🚀 ¡Despegue! Volviendo a ${this.planetName()}`);
+  }
+
+  private updateTravel(dt: number) {
+    const tr = this.travel!, p = this.player;
+    tr.t = Math.min(1, tr.t + dt / tr.dur);
+    const s = tr.t * tr.t * (3 - 2 * tr.t);
+    const bez = (u: number, out: THREE.Vector3) => {
+      const v = 1 - u;
+      return out.copy(tr.a).multiplyScalar(v * v * v).addScaledVector(tr.c1, 3 * v * v * u).addScaledVector(tr.c2, 3 * v * u * u).addScaledVector(tr.b, u * u * u);
+    };
+    const prev = p.pos.clone();
+    bez(s, p.pos);
+    p.vel.copy(p.pos).sub(prev).divideScalar(Math.max(dt, 1e-3));
+    // orientation: up of the nearest body, look along the flight path (and at the target at the end)
+    const tgt = upAt(p.pos);
+    p.up.lerp(tgt, 1 - Math.exp(-dt * 3)).normalize();
+    p.onMoon = p.pos.distanceTo(MOON_C) < MOON_R + MOON_SOI;
+    const ahead = bez(Math.min(1, s + 0.04), new THREE.Vector3()).sub(p.pos);
+    if (ahead.lengthSq() > 1e-4) {
+      ahead.normalize();
+      const f = ahead.clone().addScaledVector(p.up, -ahead.dot(p.up));
+      if (f.lengthSq() > 1e-4) p.fwd.copy(f.normalize());
+      p.right.crossVectors(p.fwd, p.up).normalize();
+      p.pitch = THREE.MathUtils.lerp(p.pitch, Math.asin(THREE.MathUtils.clamp(ahead.dot(p.up), -1, 1)) * 0.8, 1 - Math.exp(-dt * 2));
+    }
+    if (Math.random() < dt * 30) this.debris(p.pos.clone().addScaledVector(p.vel.clone().normalize(), -3), 0xffa040, 2);
+    if (tr.t >= 1) {
+      this.travel = null;
+      p.vel.set(0, 0, 0); p.pitch = 0;
+      p.flying = false;
+      if (!tr.toMoon) { this.player.spawnAt(tr.b); this.streamChunks(true); for (let i = 0; i < 200 && this.queue.length; i++) this.buildNext(); this.dropToGround(); }
+      this.sfx.splash();
+      toast(tr.toMoon ? '🌕 ¡Has aterrizado en la Luna! Usa el cohete otra vez para volver' : `🏠 De vuelta en ${this.planetName()}`);
+    }
+  }
+
   // ------------------------------------------------------------------ identity
   myName() { return playerName(); }
   planetName() { return this.meta?.name || 'Orbia'; }
@@ -499,7 +559,7 @@ export class Game {
       if (r.pos.distanceTo(r.target) > 30) r.pos.copy(r.target); else r.pos.lerp(r.target, k);
       av.root.visible = true;
       av.root.position.copy(r.pos);
-      const up = r.pos.clone().normalize();
+      const up = upAt(r.pos);
       const f = r.fwd.clone().addScaledVector(up, -r.fwd.dot(up)).normalize();
       const right = new THREE.Vector3().crossVectors(f, up).normalize();
       av.root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right.negate(), up, f));
@@ -642,7 +702,7 @@ export class Game {
     // player
     const ctl = this.input.poll();
     const trees = this.nearbyTrees(this.player.pos, 4);
-    this.player.update(dt, ctl, trees);
+    if (this.travel) this.updateTravel(dt); else this.player.update(dt, ctl, trees);
 
     // sun & sky
     const a = (this.time / DAY_LENGTH) * Math.PI * 2, tilt = 0.32;
@@ -714,9 +774,9 @@ export class Game {
       animateAvatar(av, this.walkPhase, Math.min(1, hs / 4), this.swing, p.pitch, p.flying);
     }
     // dynamic clip planes: tight on the ground, huge in orbit
-    const alt = Math.max(0, p.altitude());
+    const alt = Math.max(0, p.bodyAltitude());
     const r = p.pos.length();
-    cam.near = alt > 600 ? Math.min(alt * 0.02, 50) : 0.08;
+    cam.near = alt > 600 ? Math.min(alt * 0.02, 50) : p.onMoon ? 0.2 : 0.08;
     cam.far = Math.max(3500, r + SEA_R * 2.5 + 4000);
     cam.updateProjectionMatrix();
     this.sky.position.copy(cam.position);
@@ -726,9 +786,6 @@ export class Game {
     setFogFromSky(cam.position, U.uSun.value, under);
     // celestial bodies
     const sun = U.uSun.value;
-    const moonDir = tv2.copy(sun).negate().applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.4);
-    this.moon.position.copy(moonDir).multiplyScalar(3800);
-    this.moon.rotation.y += dt * 0.01;
     (this.clouds.material as THREE.ShaderMaterial).uniforms.uRot.value += dt * 0.0012;
     const fade = THREE.MathUtils.smoothstep(alt, 60, 260);
     (this.atmo.material as THREE.ShaderMaterial).uniforms.uFade.value = fade;
@@ -749,7 +806,14 @@ export class Game {
     if (this.avatarItem) { this.avatarItem.parent?.remove(this.avatarItem); this.avatarItem = null; }
     const d = item(id); if (!d) return;
     let o: THREE.Object3D;
-    if (d.mat) o = new THREE.Mesh(new THREE.IcosahedronGeometry(0.11, 1), new THREE.MeshLambertMaterial({ color: d.color, emissive: d.mat === M.LAMP ? 0x806020 : 0 }));
+    if (d.mat) { o = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), new THREE.MeshLambertMaterial({ color: d.color, emissive: d.mat === M.LAMP ? 0x806020 : 0 })); o.rotation.set(0.35, 0.6, 0); }
+    else if (d.id === I.ROCKET) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.26, 10), new THREE.MeshLambertMaterial({ color: 0xeeeeee })); g.add(body);
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.09, 10), new THREE.MeshLambertMaterial({ color: 0xe53935 })); nose.position.y = 0.175; g.add(nose);
+      for (let k = 0; k < 3; k++) { const f = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.07, 0.05), new THREE.MeshLambertMaterial({ color: 0xe53935 })); f.position.set(Math.cos(k * 2.1) * 0.045, -0.1, Math.sin(k * 2.1) * 0.045); f.rotation.y = -k * 2.1; g.add(f); }
+      g.rotation.x = -0.3; o = g;
+    }
     else if (d.tool || d.id === I.STICK || d.id === I.TORCH) {
       const g = new THREE.Group();
       const h = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.4, 5), new THREE.MeshLambertMaterial({ color: 0x6b4d2e }));
@@ -806,7 +870,7 @@ export class Game {
     }
     // brush preview
     const held = item(this.inv.heldId());
-    this.brush.visible = tg.kind === 'terrain' && !this.paused && this.camMode === 0;
+    this.brush.visible = false; // no wireframe sphere: the dig/place spot is shown by the crosshair only
     if (this.brush.visible) {
       const r = this.brushRadius(!!held?.mat);
       this.brush.scale.setScalar(r);
@@ -870,12 +934,14 @@ export class Game {
     } else { this.digAcc = 0; this.digTarget = ''; }
     const arc = $('digarc');
     arc.setAttribute('stroke-dashoffset', String(119.4 * (1 - Math.min(1, progress))));
+    $('digring').style.opacity = progress > 0.02 ? '1' : '0';
 
     if (this.input.useQueued) {
       this.input.useQueued = false;
       this.swing = 1;
       if (tg.kind === 'mob') { this.attack(tg.mob); return; }
       if (hd?.id === I.PHONE) { this.phone.open(); return; }
+      if (hd?.id === I.ROCKET) { this.launchRocket(); return; }
       if (hd?.food !== undefined) { this.eat(hd.id, hd.food, cr); return; }
       if (tg.kind === 'tree' && tg.tree.type === TT.BERRY) { this.chop(tg.tree, cr); return; }
       if (tg.kind === 'terrain' && hd?.id === I.TORCH) {
@@ -1128,7 +1194,12 @@ export class Game {
     // orbit banner
     const space = alt > ATMO_H;
     if (space !== this.spaceShown) { this.spaceShown = space; $('space').classList.toggle('hidden', !space); if (space) this.sfx.whoosh(); }
-    if (space) $('space').textContent = `🚀 En el espacio · ${(alt / 1000).toFixed(2)} km sobre ${this.planetName()} · ${(p.vel.length() * 3.6).toFixed(0)} km/h`;
+    if (space) {
+      const ma = p.pos.distanceTo(MOON_C) - MOON_R;
+      $('space').textContent = this.travel ? `🚀 ${this.travel.toMoon ? 'Rumbo a la Luna' : 'Volviendo a ' + this.planetName()} · ${(p.vel.length() * 3.6).toFixed(0)} km/h`
+        : p.onMoon && p.bodyAltitude() < 40 ? `🌕 En la Luna · gravedad 1/6 · ${this.planetName()} está a ${(alt / 1000).toFixed(1)} km`
+        : `🚀 En el espacio · ${(alt / 1000).toFixed(2)} km sobre ${this.planetName()} · Luna a ${(Math.max(0, ma) / 1000).toFixed(2)} km · ${(p.vel.length() * 3.6).toFixed(0)} km/h`;
+    }
     if (this.hudT > 0) return;
     this.hudT = 0.25;
     const r = p.pos.length();
@@ -1137,8 +1208,8 @@ export class Game {
     const gd = gameDate(this.time, p.pos);
     // longitude shown so that "east" is on your right when you face north (as on the in-game map)
     const lat = Math.asin(p.pos.y / r) * 180 / Math.PI, lonD = -lon * 180 / Math.PI;
-    const ct = this.countries.at(p.pos);
-    $('info').innerHTML = `<b>${BIOME_NAMES[s.biome]}</b>${ct ? ` · <span style="color:${ct.color}">${ct.emblem} ${esc(ct.name)}</span>` : ''}<br/>Altitud ${alt.toFixed(0)} m · ${hhmm(gd)} · Día ${gd.day}<br/>` +
+    const ct = p.onMoon ? null : this.countries.at(p.pos);
+    $('info').innerHTML = `<b>${this.placeName()}</b>${ct ? ` · <span style="color:${ct.color}">${ct.emblem} ${esc(ct.name)}</span>` : ''}<br/>Altitud ${(p.onMoon ? p.bodyAltitude() : alt).toFixed(0)} m · ${hhmm(gd)} · Día ${gd.day}<br/>` +
       `${Math.abs(lat).toFixed(1)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lonD).toFixed(1)}°${lonD >= 0 ? 'E' : 'O'}` +
       (this.settings.fps ? `<br/>${this.fps} FPS · ${this.world.chunks.size} chunks` : '') +
       (p.flying ? `<br/>✈ Volando${this.mod.ultra ? ' ULTRA x' + this.mod.flySpeed : ''}` : '') +
@@ -1251,7 +1322,7 @@ export class Game {
       <div class="hint">Generar criatura cerca de ti:</div>
       <div class="chips">${MOBS.map((d, i) => `<button data-mob="${i}">${d.kind === 'hostile' ? '👹' : d.kind === 'neutral' ? '🐺' : '🐾'} ${d.name}</button>`).join('')}</div>
       <div class="modsec">Teletransporte</div>
-      <div class="chips"><button id="mOrbit">🛰 Órbita</button><button id="mSpawn">🏠 Punto de inicio</button><button id="mAnti">🌍 Antípoda</button><button id="mNorth">🧭 Polo norte</button><button id="mSouth">🧭 Polo sur</button></div>
+      <div class="chips"><button id="mOrbit">🛰 Órbita</button><button id="mMoon">🌕 Luna</button><button id="mSpawn">🏠 Punto de inicio</button><button id="mAnti">🌍 Antípoda</button><button id="mNorth">🧭 Polo norte</button><button id="mSouth">🧭 Polo sur</button></div>
       <div class="chips" style="margin-top:6px">${biomeChips.map(([n], i) => `<button data-b="${i}">${n}</button>`).join('')}</div>
       <div class="modsec">Objetos</div>
       <div class="chips"><button id="mFull">📦 Llenar mochila</button><button id="mDia">💎 Kit de diamante</button></div>`;
@@ -1275,6 +1346,7 @@ export class Game {
     const tp = (p: THREE.Vector3 | null, msg: string) => this.teleportTo(p, msg);
     $('mOrbit').addEventListener('click', () => { const p = this.player.pos.clone().setLength(SEA_R + 1400); this.player.spawnAt(p); this.player.pitch = -1.4; this.player.flying = true; m.ultra = true; this.applyMods(); hide('mod'); this.paused = false; toast('🛰 En órbita: mira el planeta'); });
     $('mSpawn').addEventListener('click', () => tp(this.spawn.clone(), 'Punto de inicio'));
+    $('mMoon').addEventListener('click', () => { const p = moonLandingSpot(Date.now() % 997); this.player.spawnAt(p); this.player.flying = false; this.player.vel.set(0, 0, 0); m.ultra = false; this.applyMods(); hide('mod'); this.paused = false; toast('🌕 Bienvenido a la Luna: salta, ¡aquí la gravedad es 1/6!'); this.sfx.whoosh(); });
     $('mAnti').addEventListener('click', () => tp(this.findBiomeSpot([Biome.PLAINS, Biome.FOREST, Biome.DESERT, Biome.SAVANNA, Biome.JUNGLE, Biome.TAIGA, Biome.BEACH, Biome.MOUNTAIN, Biome.TUNDRA, Biome.BIRCH, Biome.SWAMP], Date.now() % 9999, this.player.pos.clone().negate()), 'Al otro lado del planeta'));
     $('mNorth').addEventListener('click', () => tp(this.findBiomeSpot([Biome.TUNDRA, Biome.SNOW_PEAK, Biome.FROZEN_OCEAN, Biome.TAIGA], 7, new THREE.Vector3(0, 1, 0)), 'Polo norte'));
     $('mSouth').addEventListener('click', () => tp(this.findBiomeSpot([Biome.TUNDRA, Biome.SNOW_PEAK, Biome.FROZEN_OCEAN, Biome.TAIGA], 9, new THREE.Vector3(0, -1, 0)), 'Polo sur'));

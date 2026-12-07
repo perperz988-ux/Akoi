@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { World } from './world';
 import { SEA_R, GRAVITY } from './config';
 import { TREE_INFO } from './flora';
+import { MOON_C, MOON_G, MOON_R, moonHeight, nearMoon, upAt } from './moon';
 
 export interface Controls {
   mx: number; mz: number;        // move axes (-1..1)
@@ -47,6 +48,10 @@ export class Player {
   }
 
   altitude(): number { return this.pos.length() - SEA_R; }
+  /** On (or near) the Moon? */
+  onMoon = false;
+  /** Height above whichever body you are closest to (planet sea level or the Moon's surface). */
+  bodyAltitude(): number { return this.onMoon ? this.pos.distanceTo(MOON_C) - moonSurfaceR(this.pos) : this.altitude(); }
 
   lookDir(out: THREE.Vector3): THREE.Vector3 {
     return out.copy(this.fwd).multiplyScalar(Math.cos(this.pitch)).addScaledVector(this.up, Math.sin(this.pitch));
@@ -57,7 +62,10 @@ export class Player {
   update(dt: number, c: Controls, trees: { x: number; y: number; z: number; ux: number; uy: number; uz: number; type: number; scale: number }[]) {
     const w = this.world;
     // --- orientation frame (parallel transport heading onto the new tangent plane)
-    this.up.copy(this.pos).normalize();
+    this.onMoon = nearMoon(this.pos);
+    const tgt = upAt(this.pos, v2);
+    // blend "up" when switching between the planet's and the Moon's gravity, snap otherwise
+    if (this.up.dot(tgt) < 0.9995) this.up.lerp(tgt, 1 - Math.exp(-dt * 3)).normalize(); else this.up.copy(tgt);
     this.fwd.addScaledVector(this.up, -this.fwd.dot(this.up));
     if (this.fwd.lengthSq() < 1e-6) this.fwd.set(1, 0, 0).cross(this.up);
     this.fwd.normalize();
@@ -68,15 +76,16 @@ export class Player {
     this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - dy));
 
     const feet = this.pos;
-    v2.copy(feet).addScaledVector(this.up, 0.7); this.inWater = !this.flying && w.inWater(v2.x, v2.y, v2.z);
-    v2.copy(feet).addScaledVector(this.up, this.eye); this.headInWater = w.inWater(v2.x, v2.y, v2.z);
+    v2.copy(feet).addScaledVector(this.up, 0.7); this.inWater = !this.onMoon && !this.flying && w.inWater(v2.x, v2.y, v2.z);
+    v2.copy(feet).addScaledVector(this.up, this.eye); this.headInWater = !this.onMoon && w.inWater(v2.x, v2.y, v2.z);
+    const gMul = this.gravityMult * (this.onMoon ? MOON_G : 1);
 
     const mlen = Math.min(1, Math.hypot(c.mx, c.mz));
     const wish = v1.set(0, 0, 0).addScaledVector(this.fwd, c.mz).addScaledVector(this.right, c.mx);
     if (wish.lengthSq() > 0) wish.normalize().multiplyScalar(mlen);
 
     if (this.flying) {
-      const alt = Math.max(0, this.altitude());
+      const alt = Math.max(0, this.bodyAltitude());
       // base 11 m/s; the multiplier comes from the mod menu ("ultra")
       let sp = 11 * this.flyMult * (c.sprint ? 2.2 : 1);
       if (this.flyMult > 4) sp *= 1 + Math.min(alt, 4000) / 300;  // accelerate with altitude so leaving orbit feels instant
@@ -102,7 +111,7 @@ export class Player {
       const vt = v2.copy(this.vel).addScaledVector(this.up, -vr);
       const acc = this.grounded ? 14 : 2.5;
       vt.lerp(wish.clone().multiplyScalar(sp), 1 - Math.exp(-dt * acc));
-      let nvr = vr - GRAVITY * this.gravityMult * dt;
+      let nvr = vr - GRAVITY * gMul * dt;
       if (c.jump && this.grounded) { nvr = 8.2 * Math.sqrt(this.jumpMult) * Math.sqrt(this.gravityMult); this.grounded = false; }
       nvr = Math.max(nvr, -55);
       this.vel.copy(vt).addScaledVector(this.up, nvr);
@@ -111,8 +120,15 @@ export class Player {
     // --- integrate with collision
     const move = this.vel.length() * dt;
     const fast = this.flying && this.vel.length() > 60;
-    if (this.noclip || fast) { this.pos.addScaledVector(this.vel, dt); this.grounded = false; }
-    else {
+    if (this.noclip || fast) { this.pos.addScaledVector(this.vel, dt); this.grounded = false; if (!this.noclip && this.onMoon) this.moonCollide(false); }
+    else if (this.onMoon) {
+      const wasGrounded = this.grounded;
+      const vrBefore = this.vel.dot(this.up);
+      this.pos.addScaledVector(this.vel, dt);
+      this.grounded = false;
+      this.moonCollide(wasGrounded && !c.jump && !this.flying);
+      if (this.grounded && !wasGrounded && vrBefore < -1) this.onLand?.(-vrBefore);
+    } else {
       const steps = Math.min(16, Math.max(1, Math.ceil(move / 0.3)));
       const sdt = dt / steps;
       const wasGrounded = this.grounded;
@@ -143,6 +159,17 @@ export class Player {
       this.stepAcc += hs * dt;
       if (this.stepAcc > 2.1) { this.stepAcc = 0; this.onStep?.(); }
     } else this.bob *= 0.9;
+  }
+
+  /** Moon surface: keep the feet on the cratered sphere (and stick to it when walking downhill). */
+  private moonCollide(stick: boolean) {
+    const d = v2.copy(this.pos).sub(MOON_C); const dist = d.length(); d.divideScalar(dist);
+    const ground = MOON_R_PLUS(d);
+    if (dist < ground || (stick && dist < ground + 0.5)) {
+      this.pos.copy(MOON_C).addScaledVector(d, ground);
+      const vn = this.vel.dot(d); if (vn < 0) this.vel.addScaledVector(d, -vn);
+      this.grounded = true;
+    }
   }
 
   /** Push the body (three spheres) out of solid ground. Returns true if touching ground below. */
@@ -194,3 +221,7 @@ export class Player {
     }
   }
 }
+
+const tmpD = new THREE.Vector3();
+function MOON_R_PLUS(d: THREE.Vector3) { return MOON_R + moonHeight(d); }
+function moonSurfaceR(p: THREE.Vector3) { return MOON_R_PLUS(tmpD.copy(p).sub(MOON_C).normalize()); }
