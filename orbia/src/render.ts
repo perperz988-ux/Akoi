@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { SEA_R, ATMO_H, CLOUD_R } from './config';
 import { Terrain, groundColor, hexTo } from './terrain';
-import { cloudTexture, detailTexture, grassTexture, moonTexture } from './textures';
+import { cloudTexture, cloudDetailTexture, detailTexture, grassTexture, moonTexture, plankTexture } from './textures';
 import { gridFace } from './sphere';
 
 export const U = {
@@ -323,30 +323,94 @@ export function atmosphereShell(): THREE.Mesh {
   return m;
 }
 
-export function cloudLayer(seed: number): THREE.Mesh {
-  const mat = new THREE.ShaderMaterial({
-    uniforms: { ...U, uTex: { value: cloudTexture(seed) }, uRot: { value: 0 } } as any,
-    vertexShader: /* glsl */`varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+/** Volumetric-looking clouds: a stack of thin shells slicing one cloud field. Higher shells only show where
+ *  the cloud is dense, so each cloud gets a domed top, a flat grey base and a soft, wispy edge; light comes
+ *  from the sun with self-shadowing (density sampled toward the sun) and a silver lining against the light. */
+export const CLOUD_SHELLS = 7, CLOUD_THICK = 30;
+export function cloudLayer(seed: number): THREE.Group {
+  const grp = new THREE.Group();
+  const tex = cloudTexture(seed), det = cloudDetailTexture();
+  const shared = { uTex: { value: tex }, uDet2: { value: det }, uRot: { value: 0 } };
+  for (let i = 0; i < CLOUD_SHELLS; i++) {
+    const f = i / (CLOUD_SHELLS - 1);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { ...U, ...shared, uF: { value: f } } as any,
+      vertexShader: /* glsl */`varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      fragmentShader: /* glsl */`
+        uniform sampler2D uTex; uniform sampler2D uDet2; uniform vec3 uSun; uniform vec3 uCam; uniform float uRot; uniform float uF; uniform float uTime;
+        varying vec2 vUv; varying vec3 vW;
+        void main(){
+          vec2 uv = vec2(vUv.x + uRot, vUv.y);
+          vec4 c = texture2D(uTex, uv);
+          float lat = (vUv.y - 0.5) * 3.14159;
+          vec2 duv = vec2(1.0 / max(cos(lat), 0.2), 1.0);
+          float wisp = texture2D(uDet2, uv * vec2(90.0, 45.0) * vec2(1.0, 1.0) + vec2(uTime * 0.002, 0.0)).r;
+          float wisp2 = texture2D(uDet2, uv * vec2(260.0, 130.0) - vec2(uTime * 0.003, 0.0)).g;
+          float d = c.r - (1.0 - wisp) * 0.22 - (1.0 - wisp2) * 0.08;
+          // dome: upper slices need more density (and taller "top" where the cloud is puffy)
+          float thr = 0.06 + uF * uF * (0.95 - c.g * 0.45);
+          float a = smoothstep(thr, thr + 0.16, d);
+          if (a < 0.01) discard;
+          vec3 up = normalize(vW);
+          float su = dot(up, uSun);
+          float day = smoothstep(-0.2, 0.25, su);
+          // self-shadow: how much cloud lies toward the sun
+          vec3 east = normalize(cross(vec3(0.0, 1.0, 0.0), up) + vec3(1e-5));
+          vec3 north = cross(up, east);
+          vec2 sdir = vec2(dot(uSun, east), dot(uSun, north));
+          float occ = texture2D(uTex, uv + sdir * duv * vec2(0.004, 0.006)).r;
+          float lit = clamp(0.35 + 0.65 * uF + 0.25 * c.b - occ * 0.45 * (1.0 - uF * 0.5), 0.0, 1.2);
+          vec3 base = mix(vec3(0.52, 0.56, 0.64), vec3(1.0, 0.99, 0.97), lit);
+          // sunset colours on the lit side
+          float dusk = exp(-su * su * 20.0);
+          base = mix(base, base * vec3(1.25, 0.72, 0.5), dusk * 0.75 * lit);
+          // silver lining: thin edges glow when you look toward the sun
+          vec3 V = normalize(vW - uCam);
+          float fwd = pow(max(dot(V, uSun), 0.0), 8.0);
+          base += vec3(1.0, 0.92, 0.8) * fwd * (1.0 - a) * 0.9 * day;
+          vec3 col = mix(vec3(0.05, 0.06, 0.09), base, day);
+          float dist = length(vW - uCam);
+          float fade = 1.0 - smoothstep(1100.0, 2800.0, dist);
+          gl_FragColor = vec4(col, a * (0.55 + 0.25 * uF) * max(fade, 0.3) * (0.3 + 0.7 * day));
+        }`,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const m = new THREE.Mesh(new THREE.SphereGeometry(CLOUD_R + f * CLOUD_THICK, 128, 64), mat);
+    m.renderOrder = 4; m.userData.f = f;
+    grp.add(m);
+  }
+  grp.userData.rot = shared.uRot;
+  return grp;
+}
+/** Draw the shells back to front for wherever the camera is. */
+export function sortClouds(g: THREE.Group, camR: number) {
+  const below = camR < CLOUD_R + CLOUD_THICK / 2;
+  for (const m of g.children) m.renderOrder = 4 + (below ? (1 - m.userData.f) : m.userData.f) * 0.9;
+}
+
+let plankTex: THREE.Texture | null = null, trimTex: THREE.Texture | null = null;
+/** Wood blocks: real-looking plank texture, lit like the terrain (sun, shadows, torches, fog). */
+export function blockMaterial(trim: boolean): THREE.ShaderMaterial {
+  if (!plankTex) { plankTex = plankTexture(false); trimTex = plankTexture(true); }
+  return new THREE.ShaderMaterial({
+    uniforms: { ...U, uPlank: { value: trim ? trimTex : plankTex } } as any,
+    vertexShader: /* glsl */`
+      varying vec3 vN; varying vec3 vW; varying vec2 vUv;
+      void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normal; vUv = uv; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */`
-      uniform sampler2D uTex; uniform vec3 uSun; uniform vec3 uCam; uniform float uRot; uniform vec3 uFog; uniform float uFogD;
-      varying vec2 vUv; varying vec3 vW;
+      uniform sampler2D uPlank;
+      varying vec3 vN; varying vec3 vW; varying vec2 vUv;
+      ${LIGHT_FN}
       void main(){
-        float a = texture2D(uTex, vec2(vUv.x + uRot, vUv.y)).a;
-        if (a < 0.02) discard;
-        vec3 up = normalize(vW);
-        float su = dot(up, uSun);
-        float day = smoothstep(-0.2, 0.25, su);
-        vec3 c = mix(vec3(0.06, 0.07, 0.1), vec3(1.0), day);
-        c = mix(c, vec3(1.0, 0.6, 0.4), exp(-su * su * 25.0) * 0.5 * day);
-        float d = length(vW - uCam);
-        float fade = 1.0 - smoothstep(900.0, 2600.0, d);
-        gl_FragColor = vec4(c, a * 0.9 * max(fade, 0.35) * (0.25 + 0.75 * day));
+        vec3 base = texture2D(uPlank, vUv).rgb / 255.0 * 255.0;
+        vec3 N = normalize(vN);
+        vec3 c = shade(base * 1.08, N, vW, 1.0);
+        gl_FragColor = vec4(fog(c, vW), 1.0);
       }`,
-    transparent: true, depthWrite: false, side: THREE.DoubleSide,
   });
-  const m = new THREE.Mesh(new THREE.SphereGeometry(CLOUD_R, 96, 48), mat);
-  m.renderOrder = 4;
-  return m;
+}
+export function glassMaterial(): THREE.Material {
+  return new THREE.MeshBasicMaterial({ color: 0xc9e6f2, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
 }
 
 export function moonMesh(): THREE.Mesh {

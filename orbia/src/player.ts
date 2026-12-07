@@ -35,6 +35,8 @@ export class Player {
   lastLandSpeed = 0;
   onLand: ((speed: number) => void) | null = null;
   onStep: (() => void) | null = null;
+  /** Extra solids (wooden blocks): pushes pos/vel out, returns true when standing on one. */
+  extraCollide: ((pos: THREE.Vector3, vel: THREE.Vector3) => boolean) | null = null;
   private stepAcc = 0;
 
   constructor(private world: World) {}
@@ -138,6 +140,7 @@ export class Player {
         const vrBefore = this.vel.dot(this.up);
         this.pos.addScaledVector(this.vel, sdt);
         if (this.resolve()) { if (vrBefore < landSpeed) landSpeed = vrBefore; }
+        if (this.extraCollide?.(this.pos, this.vel)) { this.grounded = true; if (vrBefore < landSpeed) landSpeed = vrBefore; }
         this.collideTrees(trees);
       }
       // stick to ground when walking downhill

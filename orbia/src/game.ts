@@ -11,7 +11,8 @@ import { Input } from './input';
 import { Mobs, MobType, MOBS } from './mobs';
 import { Inventory } from './inventory';
 import { ITEMS, I, item, mineDrop, digTime, canHarvest, RECIPES } from './items';
-import { U, terrainMaterial, floraMaterial, grassMaterial, oceanMesh, lodPlanet, skyDome, atmosphereShell, cloudLayer, setFogFromSky, buildLandMap } from './render';
+import { U, terrainMaterial, floraMaterial, grassMaterial, oceanMesh, lodPlanet, skyDome, atmosphereShell, cloudLayer, sortClouds, setFogFromSky, buildLandMap } from './render';
+import { Blocks, BK, BLOCK_NAMES, Cell } from './blocks';
 import { Sfx } from './audio';
 import { Shadows, caster } from './shadows';
 import { $, slotHTML, toast, show, hide } from './ui';
@@ -65,7 +66,8 @@ export class Game {
   private sky = skyDome();
   private ocean!: THREE.Mesh;
   private lod!: THREE.Mesh;
-  private clouds!: THREE.Mesh;
+  private clouds!: THREE.Group;
+  blocks = new Blocks();
   private atmo = atmosphereShell();
   private moon = buildMoon();
   /** Rocket trip in progress (autopilot between the planet and the Moon). */
@@ -109,7 +111,7 @@ export class Game {
   private saveT = 0;
   private lastFrame = 0;
   private spaceShown = false;
-  private target: { kind: 'none' | 'terrain' | 'tree' | 'mob'; p: THREE.Vector3; n: THREE.Vector3; d: number; tree?: any; mob?: any } = { kind: 'none', p: new THREE.Vector3(), n: new THREE.Vector3(), d: 0 };
+  private target: { kind: 'none' | 'terrain' | 'tree' | 'mob' | 'block'; p: THREE.Vector3; n: THREE.Vector3; d: number; tree?: any; mob?: any; cell?: Cell } = { kind: 'none', p: new THREE.Vector3(), n: new THREE.Vector3(), d: 0 };
 
   constructor(public canvas: HTMLCanvasElement, settings: Settings) {
     this.settings = settings;
@@ -142,6 +144,7 @@ export class Game {
     this.social = new Social(this);
     this.social.onUnread = () => this.phone.badge();
     this.scene.add(this.countries.group);
+    this.scene.add(this.blocks.group); caster(this.blocks.group);
     this.countries.onChange = () => { if (net.active) net.send({ t: 'countries', list: this.countries.list }); };
     net.onMsg = m => this.onNet(m);
     net.onPeers = () => this.phone.badge();
@@ -206,6 +209,7 @@ export class Game {
     this.scene.add(this.mobs.group);
     this.player.onLand = s => this.onLand(s);
     this.player.onStep = () => this.sfx.step(false);
+    this.player.extraCollide = (pos, vel) => this.blocks.collide(pos, vel);
     progress(0.05, 'Esculpiendo continentes…');
     await tick();
     const land = buildLandMap(this.world.terrain);
@@ -231,7 +235,9 @@ export class Game {
       for (const t of saved.torches ?? []) this.addTorch(t[0], t[1], t[2]);
       this.pendingMobs = saved.mobs ?? [];
       this.countries.load(saved.countries, this.world.terrain);
+      this.blocks.load(saved.blocks);
     } else {
+      this.blocks.clear();
       progress(0.5, 'Buscando un lugar para aterrizar…');
       await tick();
       const sp = this.findBiomeSpot([Biome.PLAINS, Biome.FOREST, Biome.BIRCH, Biome.SAVANNA], meta.seed) ?? new THREE.Vector3(0, SEA_R + 30, 0);
@@ -257,6 +263,8 @@ export class Game {
     this.lastCountry = undefined;
     // settle on the ground
     this.dropToGround();
+    if (!saved) this.buildStarterCabin();
+    this.blocks.update();
     if (this.pendingMobs) { this.mobs.load(this.pendingMobs); this.pendingMobs = null; }
     this.applyMode();
     this.renderHotbar();
@@ -327,7 +335,7 @@ export class Game {
   }
 
   fillCreativeHotbar() {
-    const ids = [M.GRASS, M.DIRT, M.STONE, M.SAND, M.WOOD, M.PLANKS, M.BRICK, I.TORCH, I.PHONE];
+    const ids = [I.PLANK_BLOCK, I.WINDOW_BLOCK, I.DOOR_BLOCK, M.GRASS, M.DIRT, M.STONE, M.SAND, I.TORCH, I.PHONE];
     this.inv.load(ids.map(id => ({ id, n: id === I.PHONE ? 1 : 99 })));
   }
 
@@ -364,7 +372,9 @@ export class Game {
     this.mobs.clear(); this.scene.remove(this.mobs.group);
     for (const t of this.torches) this.torchGroup.remove(t.obj);
     this.torches = [];
-    [this.ocean, this.lod, this.clouds].forEach(o => { if (o) { this.scene.remove(o); o.geometry.dispose(); } });
+    this.blocks.clear(); this.blocks.update();
+    [this.ocean, this.lod].forEach(o => { if (o) { this.scene.remove(o); o.geometry.dispose(); } });
+    if (this.clouds) { this.scene.remove(this.clouds); this.clouds.traverse(o => (o as THREE.Mesh).geometry?.dispose()); }
   }
 
   save(): boolean {
@@ -376,6 +386,7 @@ export class Game {
       torches: this.torches.map(t => [+t.x.toFixed(2), +t.y.toFixed(2), +t.z.toFixed(2)]),
       mobs: this.mobs.serialize(),
       countries: this.countries.list,
+      blocks: this.blocks.serialize(),
     };
     try {
       localStorage.setItem('orbia.w.' + this.meta.id, JSON.stringify(data));
@@ -465,6 +476,7 @@ export class Game {
       t: 'world', meta: { name: this.meta.name, seed: this.meta.seed, mode: this.meta.mode },
       ops: this.world.serialize(), time: this.time, spawn: this.player.pos.toArray(), home: this.spawn.toArray(),
       countries: this.countries.list, torches: this.torches.map(t => [t.x, t.y, t.z]),
+      blocks: this.blocks.serialize(),
     };
   }
 
@@ -517,6 +529,13 @@ export class Game {
         return;
       }
       case 'torch': if (this.running) this.addTorch(+m.x, +m.y, +m.z); return;
+      case 'blk': {
+        if (!this.running || !m.s || !Array.isArray(m.c)) return;
+        const st = this.blocks.siteFrom(m.s); const [i, j, k, t, rot] = m.c.map((x: any) => x | 0);
+        if (m.a) this.blocks.add(st, i, j, k, t as BK, rot);
+        else { const c = this.blocks.get(st, i, j, k); if (c) this.blocks.remove(c); }
+        return;
+      }
       case 'time': if (net.role === 'guest' && this.running) this.time = +m.time; return;
       case 'chat': this.social.receive(m); return;
       case 'call': this.social.onSignal(m); return;
@@ -786,7 +805,9 @@ export class Game {
     setFogFromSky(cam.position, U.uSun.value, under);
     // celestial bodies
     const sun = U.uSun.value;
-    (this.clouds.material as THREE.ShaderMaterial).uniforms.uRot.value += dt * 0.0012;
+    this.clouds.userData.rot.value += dt * 0.0006;
+    sortClouds(this.clouds, cam.position.length());
+    this.blocks.update();
     const fade = THREE.MathUtils.smoothstep(alt, 60, 260);
     (this.atmo.material as THREE.ShaderMaterial).uniforms.uFade.value = fade;
     // hand animation
@@ -806,7 +827,8 @@ export class Game {
     if (this.avatarItem) { this.avatarItem.parent?.remove(this.avatarItem); this.avatarItem = null; }
     const d = item(id); if (!d) return;
     let o: THREE.Object3D;
-    if (d.mat) { o = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), new THREE.MeshLambertMaterial({ color: d.color, emissive: d.mat === M.LAMP ? 0x806020 : 0 })); o.rotation.set(0.35, 0.6, 0); }
+    if (d.block) { o = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), new THREE.MeshLambertMaterial({ map: (() => { const tx = new THREE.TextureLoader().load(itemIcon(d.id)); tx.colorSpace = THREE.SRGBColorSpace; return tx; })() })); o.rotation.set(0.35, 0.6, 0); }
+    else if (d.mat) { o = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), new THREE.MeshLambertMaterial({ color: d.color, emissive: d.mat === M.LAMP ? 0x806020 : 0 })); o.rotation.set(0.35, 0.6, 0); }
     else if (d.id === I.ROCKET) {
       const g = new THREE.Group();
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.26, 10), new THREE.MeshLambertMaterial({ color: 0xeeeeee })); g.add(body);
@@ -867,7 +889,10 @@ export class Game {
     if (hit >= 0 && hit < best) {
       tg.kind = 'terrain'; tg.d = hit; tg.p.copy(o).addScaledVector(d, hit);
       const n = [0, 0, 0]; this.world.normal(tg.p.x, tg.p.y, tg.p.z, n); tg.n.set(n[0], n[1], n[2]);
+      best = hit;
     }
+    const bh = this.blocks.raycast(o, d, best);
+    if (bh && bh.t < best) { tg.kind = 'block'; tg.d = bh.t; tg.p.copy(bh.p); tg.n.copy(bh.n); tg.cell = bh.cell; }
     // brush preview
     const held = item(this.inv.heldId());
     this.brush.visible = false; // no wireframe sphere: the dig/place spot is shown by the crosshair only
@@ -883,6 +908,7 @@ export class Game {
     if (tg.kind === 'mob') label = `${this.mobs.name(tg.mob)} ❤${Math.max(0, Math.ceil(tg.mob.hp))}`;
     else if (tg.kind === 'tree') label = TREE_NAMES[tg.tree.type];
     else if (tg.kind === 'terrain') label = MATS[this.materialAt(tg.p)].name;
+    else if (tg.kind === 'block') label = BLOCK_NAMES[tg.cell!.t];
     $('target').textContent = label;
   }
 
@@ -918,6 +944,14 @@ export class Game {
         const per = cr ? 0.12 : tg.tree.type === TT.ROCK ? (hd?.tool?.type === 'pick' ? 0.5 : 1.4) : 0.65 / Math.sqrt(axe);
         this.digAcc += dt; progress = this.digAcc / per;
         if (this.digAcc >= per) { this.digAcc = 0; this.chop(tg.tree, cr); }
+      } else if (tg.kind === 'block') {
+        const c = tg.cell!; const key = 'b' + c.s.id + c.i + ',' + c.j + ',' + c.k;
+        if (this.digTarget !== key) { this.digTarget = key; this.digAcc = 0; }
+        const axe = hd?.tool?.type === 'axe' ? hd.tool.speed : 1;
+        const per = cr ? (this.mod.instant ? 0.09 : 0.25) : 1.1 / Math.sqrt(axe);
+        this.digAcc += dt; progress = this.digAcc / per;
+        if (Math.random() < dt * 12) this.debris(tg.p, 0xb88a58, 2);
+        if (this.digAcc >= per) { this.digAcc = 0; this.breakBlock(c, cr); }
       } else {
         const mat = this.materialAt(tg.p);
         const key = 'g' + Math.round(tg.p.x) + ',' + Math.round(tg.p.y) + ',' + Math.round(tg.p.z);
@@ -944,7 +978,8 @@ export class Game {
       if (hd?.id === I.ROCKET) { this.launchRocket(); return; }
       if (hd?.food !== undefined) { this.eat(hd.id, hd.food, cr); return; }
       if (tg.kind === 'tree' && tg.tree.type === TT.BERRY) { this.chop(tg.tree, cr); return; }
-      if (tg.kind === 'terrain' && hd?.id === I.TORCH) {
+      if ((tg.kind === 'terrain' || tg.kind === 'block') && hd?.block) { this.placeBlock(hd.block as BK, cr); return; }
+      if ((tg.kind === 'terrain' || tg.kind === 'block') && hd?.id === I.TORCH) {
         const p = tg.p.clone().addScaledVector(tg.n, 0.05);
         this.addTorch(p.x, p.y, p.z); this.sfx.place();
         if (net.active) net.send({ t: 'torch', x: p.x, y: p.y, z: p.z });
@@ -969,6 +1004,98 @@ export class Game {
         return;
       }
       if (tg.kind === 'terrain' && !hd) { /* bare-hand tap on ground: quick dig stroke */ }
+    }
+  }
+
+  /** Puts a wood block next to the face you are looking at (or on the ground, on a nearby build's grid). */
+  private placeBlock(t: BK, cr: boolean) {
+    const tg = this.target, B = this.blocks, p = this.player;
+    let st = tg.kind === 'block' ? tg.cell!.s : null, i: number, j: number, k: number;
+    if (st) {
+      const c = tg.cell!;
+      const nr = Math.round(tg.n.dot(st.r)), nu = Math.round(tg.n.dot(st.u)), nf = Math.round(tg.n.dot(st.f));
+      i = c.i + nr; j = c.j + nu; k = c.k + nf;
+    } else {
+      const q = tg.p.clone().addScaledVector(tg.n, 0.05);
+      st = B.siteNear(q);
+      if (!st) { const g = tg.p.clone(); st = B.newSite(g.setLength(g.length() - 0.15), p.fwd); }
+      [i, j, k] = B.cellOf(st, q);
+    }
+    const lf = p.lookDir(new THREE.Vector3());
+    const rot = Math.abs(lf.dot(st.f)) >= Math.abs(lf.dot(st.r)) ? 0 : 1;
+    const cells: [number, BK][] = t === BK.DOOR ? [[j, BK.DOOR], [j + 1, BK.DOOR_TOP]] : [[j, t]];
+    for (const [jj, tt] of cells) {
+      if (B.get(st, i, jj, k)) { toast('Ahí ya hay un bloque'); return; }
+      if (!p.noclip && B.blocksBody(p.pos, 0.3, 1.8, st, i, jj, k, tt, rot)) { toast('Demasiado cerca de ti'); return; }
+    }
+    for (const [jj, tt] of cells) {
+      B.add(st, i, jj, k, tt, rot);
+      if (net.active) net.send({ t: 'blk', a: 1, s: B.siteData(st), c: [i, jj, k, tt, rot] });
+    }
+    this.sfx.place();
+    if (!cr) this.inv.consumeHeld();
+  }
+
+  private breakBlock(c: Cell, cr: boolean) {
+    const B = this.blocks;
+    const p = B.toWorld(c.s, c.i, c.j, c.k, 0.5, 0.5, 0.5, new THREE.Vector3());
+    const t = c.t === BK.DOOR_TOP ? BK.DOOR : c.t;
+    if (net.active) {
+      net.send({ t: 'blk', a: 0, s: B.siteData(c.s), c: [c.i, c.j, c.k, c.t, c.rot] });
+    }
+    B.remove(c);
+    this.debris(p, 0xb88a58, 14);
+    this.sfx.chop();
+    if (!cr) this.give(t === BK.WINDOW ? I.WINDOW_BLOCK : t === BK.DOOR ? I.DOOR_BLOCK : I.PLANK_BLOCK, 1);
+  }
+
+  /** New worlds: an A-frame plank cabin near you (door, windows, triangular gable), on the flattest
+   *  clear spot around, with a plank floor level with the ground at the door. */
+  private buildStarterCabin() {
+    const p = this.player, T = this.world.terrain;
+    const groundAt = (w: THREE.Vector3) => { const d = w.clone().normalize(); return SEA_R + T.surface(d.x, d.y, d.z).h; };
+    let best: { at: THREE.Vector3; fwd: THREE.Vector3; score: number } | null = null;
+    for (const dist of [11, 15, 20, 26]) for (let a = 0; a < 16; a++) {
+      const ang = (a / 16) * Math.PI * 2;
+      const dir = p.fwd.clone().multiplyScalar(Math.cos(ang)).addScaledVector(p.right, Math.sin(ang));
+      const at = p.pos.clone().addScaledVector(dir, dist);
+      const fwd = dir.clone().negate(); // door faces the player
+      const right = new THREE.Vector3().crossVectors(at.clone().normalize(), fwd).normalize();
+      let lo = Infinity, hi = -Infinity;
+      for (let i = -4; i <= 4; i += 2) for (let k = -4; k <= 4; k += 2) {
+        const h = groundAt(at.clone().addScaledVector(right, i).addScaledVector(fwd, k));
+        lo = Math.min(lo, h); hi = Math.max(hi, h);
+      }
+      if (lo < SEA_R + 1.2) continue; // no cabins in water
+      const trees = this.nearbyTrees(at.clone().setLength(lo), 6).length;
+      const score = (hi - lo) + trees * 1.5 + dist * 0.03;
+      if (!best || score < best.score) best = { at, fwd, score };
+    }
+    if (!best) return;
+    const { at, fwd } = best;
+    // floor level = ground at the door, so you can walk straight in
+    const door = at.clone().addScaledVector(fwd, -3.6);
+    const floorR = groundAt(door);
+    const st = this.blocks.newSite(at.clone().setLength(floorR + 0.02), fwd);
+    // remove trees in the way
+    const bc = this.blocks.toWorld(st, 0, 0, 0, 0.5, 0, 0.5, new THREE.Vector3());
+    for (const t of this.nearbyTrees(bc, 7)) {
+      if (Math.hypot(t.x - bc.x, t.y - bc.y, t.z - bc.z) > 6.5) continue;
+      this.world.removedTrees.add(t.id);
+      const c = this.world.get(Math.floor(t.x / CHUNK), Math.floor(t.y / CHUNK), Math.floor(t.z / CHUNK)); if (c) this.remesh(c);
+    }
+    // plank floor (+ foundation down to the ground where it dips)
+    for (let i = -3; i <= 3; i++) for (let k = -3; k <= 3; k++) {
+      const w = this.blocks.toWorld(st, i, 0, k, 0.5, 0, 0.5, new THREE.Vector3());
+      const below = w.length() - groundAt(w);
+      for (let jj = -1; jj >= -1 - Math.min(5, Math.max(0, Math.ceil(below - 0.2))); jj--) this.blocks.add(st, i, jj, k, BK.PLANKS);
+    }
+    this.blocks.buildCabin(st);
+    // hollow out ground poking up inside, and in front of the door
+    for (let k = -4; k <= 3; k++) for (const i of k < -3 ? [0] : [-1.5, 0, 1.5]) {
+      const c = this.blocks.toWorld(st, 0, 0, k, 0.5 + i, k < -3 ? 1.45 : 0.95, 0.5, new THREE.Vector3());
+      const op = { x: c.x, y: c.y, z: c.z, r: k < -3 ? 1.35 : 1.4, add: false, mat: 0 };
+      for (const ch of this.world.sculpt(op)) this.remesh(ch);
     }
   }
 

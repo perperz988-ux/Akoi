@@ -64,25 +64,112 @@ export function grassTexture(): THREE.Texture {
   return t;
 }
 
-/** Equirectangular cloud coverage on the sphere (alpha). */
+/** Cloud field on the sphere: R = coverage/density (billowy cumulus with domain warp), G = height
+ *  of the cloud top (domes), equirectangular. The shader slices it into stacked shells for volume. */
 export function cloudTexture(seed: number): THREE.Texture {
-  const W = 512, Hh = 256, n = new Simplex(seed + 55), [c, g] = canvas(W, Hh);
+  const W = 768, Hh = 384, n = new Simplex(seed + 55), m = new Simplex(seed + 91), [c, g] = canvas(W, Hh);
   const img = g.createImageData(W, Hh);
   for (let y = 0; y < Hh; y++) {
     const lat = (y / Hh - 0.5) * Math.PI, cl = Math.cos(lat), sl = Math.sin(lat);
     for (let x = 0; x < W; x++) {
       const lon = (x / W) * Math.PI * 2;
-      const px = cl * Math.cos(lon), py = sl, pz = cl * Math.sin(lon);
-      let v = n.fbm(px * 3, py * 3, pz * 3, 5) * 0.5 + 0.5;
-      v = Math.max(0, Math.min(1, (v - 0.47) * 3.2));
+      let px = cl * Math.cos(lon), py = sl, pz = cl * Math.sin(lon);
+      // domain warp → swirling, uneven shapes instead of uniform blobs
+      const wx = m.noise(px * 2, py * 2, pz * 2) * 0.22, wy = m.noise(px * 2 + 5, py * 2, pz * 2) * 0.22;
+      px += wx; py += wy; pz -= wx;
+      const big = n.fbm(px * 2.2, py * 2.2, pz * 2.2, 3) * 0.5 + 0.5;            // weather systems
+      let puff = 0, a = 1, f = 7, tot = 0;                                          // billows (1 - |noise|)
+      for (let o = 0; o < 4; o++) { puff += (1 - Math.abs(m.noise(px * f, py * f, pz * f))) * a; tot += a; a *= 0.5; f *= 2.1; }
+      puff /= tot;
+      let v = big * 0.62 + puff * 0.55 - 0.62;
+      v = Math.max(0, Math.min(1, v * 3.4));
       const i = (y * W + x) * 4;
-      img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
-      img.data[i + 3] = v * 235;
+      img.data[i] = v * 255;
+      img.data[i + 1] = Math.min(255, Math.sqrt(v) * 255 * (0.75 + 0.25 * puff));
+      img.data[i + 2] = puff * 255;
+      img.data[i + 3] = 255;
     }
   }
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = THREE.RepeatWrapping;
+  t.colorSpace = THREE.NoColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Tileable fine "wisps" that erode cloud edges (R) and break up the tops (G). */
+export function cloudDetailTexture(): THREE.Texture {
+  const S = 128, n = new Simplex(4242), [c, g] = canvas(S, S);
+  const img = g.createImageData(S, S); const TAU = Math.PI * 2;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const a = (x / S) * TAU, b = (y / S) * TAU;
+    const px = Math.cos(a), py = Math.sin(a), pz = Math.cos(b), pw = Math.sin(b);
+    const f1 = 1 - Math.abs(n.fbm(px * 2 + pw, py * 2, pz * 2, 3));
+    const f2 = n.fbm(px * 3, py * 3 + pz, pw * 3, 3) * 0.5 + 0.5;
+    const i = (y * S + x) * 4;
+    img.data[i] = f1 * 255; img.data[i + 1] = f2 * 255; img.data[i + 2] = 0; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace;
+  return t;
+}
+
+/** Real-looking sawn planks, 1 m × 1 m: five tight boards (no gaps), long grain, growth rings, the odd
+ *  knot, butt joints and nail heads. Light oak by default; `dark` for frames and trim. */
+export function plankTexture(dark = false): THREE.Texture {
+  const S = 512, B = 5, bh = S / B, [c, g] = canvas(S, S), n = new Simplex(dark ? 31 : 17), rnd = mulberry32(dark ? 5 : 12);
+  const img = g.createImageData(S, S);
+  const base = dark ? [104, 70, 44] : [184, 138, 88];
+  const boards = Array.from({ length: B }, () => ({
+    tone: 0.86 + rnd() * 0.24, hue: (rnd() - 0.5) * 0.08, joint: rnd() < 0.7 ? 0.15 + rnd() * 0.7 : -1, off: rnd() * 100,
+    ring: 18 + rnd() * 26, knots: Array.from({ length: rnd() < 0.55 ? 1 : 0 }, () => [rnd(), 0.25 + rnd() * 0.5, 5 + rnd() * 7]),
+  }));
+  for (let y = 0; y < S; y++) {
+    const bi = Math.min(B - 1, Math.floor(y / bh)), bd = boards[bi], by = (y - bi * bh) / bh; // 0..1 across the board
+    for (let x = 0; x < S; x++) {
+      const u = x / S;
+      // tileable horizontally: grain uses a circle around x
+      const a = u * Math.PI * 2, cx = Math.cos(a) * 1.6, sx = Math.sin(a) * 1.6;
+      // long, nearly straight grain that drifts slowly along the board
+      const warp = n.noise(cx * 0.45, sx * 0.45, bi * 3.1 + by * 0.4) * 1.1 + n.noise(cx * 1.4, sx * 1.4, bi * 7 + by * 0.8) * 0.25;
+      let ringPos = (by * 2 - 1) * bd.ring * 0.5 + warp + bd.off;
+      // knots bend the rings around them
+      let k = 0;
+      for (const [kx, ky, kr] of bd.knots) {
+        const dx = (u - kx) * S, dy = (by - ky) * bh, d = Math.hypot(dx * 0.55, dy);
+        if (d < kr * 4) ringPos += Math.max(0, 1 - d / (kr * 4)) * 10 * Math.sign(dy || 1);
+        if (d < kr) k = Math.max(k, 1 - d / kr);
+      }
+      const rings = 0.5 + 0.5 * Math.sin(ringPos * Math.PI * 2 / 3.2);
+      const late = Math.pow(rings, 6);                         // dark latewood lines
+      const fine = n.noise(cx * 2.5, sx * 2.5, by * 95 + bi * 11) * 0.5 + 0.5; // pore streaks along the grain
+      let l = bd.tone * (1 - late * 0.22 - fine * 0.07) * (0.96 + 0.08 * n.noise(cx * 0.8, sx * 0.8, bi));
+      // board edges: a hairline seam (boards touch, no gap) with slightly worn arrises
+      const edge = Math.min(by, 1 - by) * bh;
+      if (edge < 1.2) l *= 0.62; else if (edge < 3) l *= 0.9;
+      // butt joint where two boards meet end to end
+      if (bd.joint > 0) {
+        const jd = Math.abs(u - bd.joint) * S;
+        if (jd < 1) l *= 0.58; else if (jd < 2.5) l *= 0.9;
+        // two nail heads beside the joint
+        for (const side of [-1, 1]) for (const ny of [0.3, 0.7]) {
+          const nd = Math.hypot((u - bd.joint) * S - side * 9, (by - ny) * bh);
+          if (nd < 2.6) l = 0.34 + nd * 0.04;
+        }
+      }
+      if (k > 0) l *= 1 - k * 0.55;
+      const i = (y * S + x) * 4;
+      img.data[i] = Math.min(255, base[0] * l * (1 + bd.hue));
+      img.data[i + 1] = Math.min(255, base[1] * l);
+      img.data[i + 2] = Math.min(255, base[2] * l * (1 - bd.hue));
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 8;
   return t;
 }
 
@@ -139,6 +226,27 @@ export function itemIcon(id: number): string {
         g.fillStyle = 'rgba(255,255,255,.85)'; for (let k = 0; k < 4; k++) g.fillRect(17.5 + (k % 2) * 7.5, 18 + Math.floor(k / 2) * 8, 5, 5);
         g.fillStyle = '#fff'; g.fillRect(18, 11, 12, 3);
         g.fillStyle = '#555'; g.fillRect(21, 41, 6, 1.5);
+        break;
+      }
+      case 'planks': case 'window': case 'doorframe': {
+        // a little plank face: tight boards with grain
+        g.fillStyle = '#b88a58'; g.fillRect(4, 4, 40, 40);
+        for (let b = 0; b < 5; b++) {
+          g.fillStyle = ['#c09262', '#ad7f4f', '#b98b5a', '#a97b4c', '#bf9160'][b]; g.fillRect(4, 4 + b * 8, 40, 8);
+          g.strokeStyle = 'rgba(80,50,25,.35)'; g.lineWidth = 0.8;
+          for (let l = 0; l < 2; l++) { g.beginPath(); g.moveTo(4, 6.5 + b * 8 + l * 3); g.bezierCurveTo(16, 5 + b * 8 + l * 3, 30, 9 + b * 8 + l * 3, 44, 6.5 + b * 8 + l * 3); g.stroke(); }
+          g.fillStyle = 'rgba(60,35,15,.55)'; g.fillRect(4, 4 + b * 8 + 7.4, 40, 0.6);
+        }
+        if (d.icon === 'window') {
+          g.fillStyle = '#6a4428'; g.fillRect(12, 13, 24, 22);
+          g.fillStyle = '#2c3644'; g.fillRect(14.5, 15.5, 19, 17);
+          g.fillStyle = '#6a4428'; g.fillRect(23, 15.5, 2, 17); g.fillRect(14.5, 23, 19, 2);
+          g.fillStyle = 'rgba(255,255,255,.55)'; g.fillRect(16, 17, 4, 4);
+        } else if (d.icon === 'doorframe') {
+          g.fillStyle = '#1d2430'; g.fillRect(14, 12, 20, 32);
+          g.fillStyle = '#6a4428'; g.fillRect(11, 9, 3, 35); g.fillRect(34, 9, 3, 35); g.fillRect(11, 9, 26, 3);
+        }
+        g.strokeStyle = 'rgba(40,25,10,.6)'; g.lineWidth = 1.5; g.strokeRect(4, 4, 40, 40);
         break;
       }
       case 'stick': g.strokeStyle = hex(col); g.lineWidth = 5; g.beginPath(); g.moveTo(12, 38); g.lineTo(36, 10); g.stroke(); break;
