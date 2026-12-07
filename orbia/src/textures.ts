@@ -116,54 +116,35 @@ export function cloudDetailTexture(): THREE.Texture {
   return t;
 }
 
-/** Real-looking sawn planks, 1 m × 1 m: five tight boards (no gaps), long grain, growth rings, the odd
- *  knot, butt joints and nail heads. Light oak by default; `dark` for frames and trim. */
+/** Wood panel like real tongue-and-groove boards: vertical boards in honey/oak tones, each slightly
+ *  rounded with a dark groove between them, fine straight grain along the board. Tiles every metre.
+ *  `dark` gives a walnut version for door and window frames. */
 export function plankTexture(dark = false): THREE.Texture {
-  const S = 512, B = 5, bh = S / B, [c, g] = canvas(S, S), n = new Simplex(dark ? 31 : 17), rnd = mulberry32(dark ? 5 : 12);
+  const S = 512, B = 8, bw = S / B, [c, g] = canvas(S, S), n = new Simplex(dark ? 31 : 17), rnd = mulberry32(dark ? 5 : 12);
   const img = g.createImageData(S, S);
-  const base = dark ? [104, 70, 44] : [184, 138, 88];
-  const boards = Array.from({ length: B }, () => ({
-    tone: 0.86 + rnd() * 0.24, hue: (rnd() - 0.5) * 0.08, joint: rnd() < 0.7 ? 0.15 + rnd() * 0.7 : -1, off: rnd() * 100,
-    ring: 18 + rnd() * 26, knots: Array.from({ length: rnd() < 0.55 ? 1 : 0 }, () => [rnd(), 0.25 + rnd() * 0.5, 5 + rnd() * 7]),
-  }));
-  for (let y = 0; y < S; y++) {
-    const bi = Math.min(B - 1, Math.floor(y / bh)), bd = boards[bi], by = (y - bi * bh) / bh; // 0..1 across the board
-    for (let x = 0; x < S; x++) {
-      const u = x / S;
-      // tileable horizontally: grain uses a circle around x
-      const a = u * Math.PI * 2, cx = Math.cos(a) * 1.6, sx = Math.sin(a) * 1.6;
-      // long, nearly straight grain that drifts slowly along the board
-      const warp = n.noise(cx * 0.45, sx * 0.45, bi * 3.1 + by * 0.4) * 1.1 + n.noise(cx * 1.4, sx * 1.4, bi * 7 + by * 0.8) * 0.25;
-      let ringPos = (by * 2 - 1) * bd.ring * 0.5 + warp + bd.off;
-      // knots bend the rings around them
-      let k = 0;
-      for (const [kx, ky, kr] of bd.knots) {
-        const dx = (u - kx) * S, dy = (by - ky) * bh, d = Math.hypot(dx * 0.55, dy);
-        if (d < kr * 4) ringPos += Math.max(0, 1 - d / (kr * 4)) * 10 * Math.sign(dy || 1);
-        if (d < kr) k = Math.max(k, 1 - d / kr);
-      }
-      const rings = 0.5 + 0.5 * Math.sin(ringPos * Math.PI * 2 / 3.2);
-      const late = Math.pow(rings, 6);                         // dark latewood lines
-      const fine = n.noise(cx * 2.5, sx * 2.5, by * 95 + bi * 11) * 0.5 + 0.5; // pore streaks along the grain
-      let l = bd.tone * (1 - late * 0.22 - fine * 0.07) * (0.96 + 0.08 * n.noise(cx * 0.8, sx * 0.8, bi));
-      // board edges: a hairline seam (boards touch, no gap) with slightly worn arrises
-      const edge = Math.min(by, 1 - by) * bh;
-      if (edge < 1.2) l *= 0.62; else if (edge < 3) l *= 0.9;
-      // butt joint where two boards meet end to end
-      if (bd.joint > 0) {
-        const jd = Math.abs(u - bd.joint) * S;
-        if (jd < 1) l *= 0.58; else if (jd < 2.5) l *= 0.9;
-        // two nail heads beside the joint
-        for (const side of [-1, 1]) for (const ny of [0.3, 0.7]) {
-          const nd = Math.hypot((u - bd.joint) * S - side * 9, (by - ny) * bh);
-          if (nd < 2.6) l = 0.34 + nd * 0.04;
-        }
-      }
-      if (k > 0) l *= 1 - k * 0.55;
+  const light = dark ? [118, 78, 46] : [214, 158, 96], deep = dark ? [82, 50, 28] : [178, 114, 58];
+  const boards = Array.from({ length: B }, () => ({ mix: rnd(), off: rnd() * 50, streak: 0.6 + rnd() * 0.8 }));
+  const TAU = Math.PI * 2;
+  for (let x = 0; x < S; x++) {
+    const bi = Math.floor(x / bw), bd = boards[bi], bx = (x - bi * bw) / bw; // 0..1 across the board
+    const base = [0, 1, 2].map(k => light[k] * (1 - bd.mix) + deep[k] * bd.mix);
+    // rounded board: lighter in the middle, shaded toward the edges, groove at the joint
+    const round = Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, bx))), 0.35);
+    let edge = 0.62 + 0.38 * round;
+    const gd = Math.min(bx, 1 - bx) * bw;
+    if (gd < 1.3) edge = 0.28 + gd * 0.12;
+    for (let y = 0; y < S; y++) {
+      // tileable vertically: the grain runs along y around a circle
+      const a = (y / S) * TAU, cy = Math.cos(a), sy = Math.sin(a);
+      const gx = bx * 7 + n.noise(cy * 0.7, sy * 0.7, bi * 3.3) * 0.9 + bd.off;
+      const grain = 0.5 + 0.5 * Math.sin(gx * TAU * 1.3 + n.noise(cy * 1.5, sy * 1.5, bi * 1.7 + bx * 2) * 2.4);
+      const fine = n.noise(bx * 60 + bi * 9, cy * 2.2, sy * 2.2) * 0.5 + 0.5;            // thin streaks
+      const blotch = n.noise(cy * 1.1, sy * 1.1, bi * 5 + bx) * 0.5 + 0.5;
+      const l = edge * (0.9 + 0.1 * blotch) * (1 - Math.pow(grain, 5) * 0.16 * bd.streak - fine * 0.09);
       const i = (y * S + x) * 4;
-      img.data[i] = Math.min(255, base[0] * l * (1 + bd.hue));
+      img.data[i] = Math.min(255, base[0] * l);
       img.data[i + 1] = Math.min(255, base[1] * l);
-      img.data[i + 2] = Math.min(255, base[2] * l * (1 - bd.hue));
+      img.data[i + 2] = Math.min(255, base[2] * l);
       img.data[i + 3] = 255;
     }
   }
@@ -229,13 +210,16 @@ export function itemIcon(id: number): string {
         break;
       }
       case 'planks': case 'window': case 'doorframe': {
-        // a little plank face: tight boards with grain
-        g.fillStyle = '#b88a58'; g.fillRect(4, 4, 40, 40);
-        for (let b = 0; b < 5; b++) {
-          g.fillStyle = ['#c09262', '#ad7f4f', '#b98b5a', '#a97b4c', '#bf9160'][b]; g.fillRect(4, 4 + b * 8, 40, 8);
-          g.strokeStyle = 'rgba(80,50,25,.35)'; g.lineWidth = 0.8;
-          for (let l = 0; l < 2; l++) { g.beginPath(); g.moveTo(4, 6.5 + b * 8 + l * 3); g.bezierCurveTo(16, 5 + b * 8 + l * 3, 30, 9 + b * 8 + l * 3, 44, 6.5 + b * 8 + l * 3); g.stroke(); }
-          g.fillStyle = 'rgba(60,35,15,.55)'; g.fillRect(4, 4 + b * 8 + 7.4, 40, 0.6);
+        // a little panel of vertical honey boards with grooves
+        for (let b = 0; b < 6; b++) {
+          const x = 4 + b * (40 / 6);
+          const gr = g.createLinearGradient(x, 0, x + 40 / 6, 0);
+          const col = ['#d79c5e', '#c98d50', '#dca466', '#c4884c', '#d39858', '#cf9455'][b];
+          gr.addColorStop(0, 'rgba(90,55,25,1)'); gr.addColorStop(0.15, col); gr.addColorStop(0.5, '#e4b276'); gr.addColorStop(0.85, col); gr.addColorStop(1, 'rgba(90,55,25,1)');
+          g.fillStyle = gr; g.fillRect(x, 4, 40 / 6, 40);
+          g.strokeStyle = 'rgba(120,70,30,.35)'; g.lineWidth = 0.6;
+          g.beginPath(); g.moveTo(x + 2.2, 4); g.bezierCurveTo(x + 3, 18, x + 1.6, 30, x + 2.6, 44); g.stroke();
+          g.beginPath(); g.moveTo(x + 4.4, 4); g.bezierCurveTo(x + 4, 16, x + 5, 32, x + 4.3, 44); g.stroke();
         }
         if (d.icon === 'window') {
           g.fillStyle = '#6a4428'; g.fillRect(12, 13, 24, 22);

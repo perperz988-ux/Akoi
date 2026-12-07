@@ -8,7 +8,16 @@ export const SHADOW_LAYER = 1;
 export class Shadows {
   rt: THREE.WebGLRenderTarget | null = null;
   cam = new THREE.OrthographicCamera(-40, 40, 40, -40, 1, 600);
-  private mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false });
+  // depth only, real (unflattened) geometry: the shaders look shadows up at real world positions
+  private mat = new THREE.ShaderMaterial({
+    vertexShader: `void main(){ vec4 p = vec4(position, 1.0);
+      #ifdef USE_INSTANCING
+        p = instanceMatrix * p;
+      #endif
+      gl_Position = projectionMatrix * viewMatrix * modelMatrix * p; }`,
+    fragmentShader: `void main(){ gl_FragColor = vec4(1.0); }`,
+    side: THREE.DoubleSide, colorWrite: false,
+  });
   private bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
   size = 0; extent = 40;
   private frame = 0;

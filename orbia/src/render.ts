@@ -25,6 +25,46 @@ export const U = {
   uShadowTexel: { value: 1 / 1024 },
 };
 
+
+const WARP_BODY = (cam: string) => `
+  float cr_ = length(${cam});
+  float k_ = 1.0 - smoothstep(90.0, 420.0, cr_ - ${SEA_R}.0);
+  float r_ = length(w);
+  if (k_ <= 0.0 || r_ > ${SEA_R + 700}.0 || r_ < 1.0) return w;
+  vec3 up_ = ${cam} / cr_;
+  vec3 dir_ = w / r_;
+  float c_ = clamp(dot(dir_, up_), -1.0, 1.0);
+  vec3 t_ = dir_ - up_ * c_; float tl_ = length(t_);
+  if (tl_ < 1e-6) return w;
+  t_ /= tl_;
+  float th_ = acos(c_);
+  float arc_ = ${SEA_R}.0 * min(th_, 1.5);
+  vec3 f_ = up_ * (r_ - (th_ > 1.5 ? 4000.0 : 0.0)) + t_ * arc_;
+  return mix(w, f_, smoothstep(20.0, 80.0, arc_) * k_);`;
+/** Visual flattening near the ground: the planet is small, so from the surface its curve would show
+ *  everywhere. Beyond ~20 m the world is gently "unrolled" onto the ground plane under the camera
+ *  (azimuthal equidistant), fading out with altitude so from orbit it is a sphere again. Only the drawn
+ *  position moves; physics, picking, lighting and shadows use the real geometry. */
+export const WARP = /* glsl */`
+uniform vec3 uCam;
+vec3 flatWarp(vec3 w){${WARP_BODY('uCam')}
+}`;
+// built-in materials (mobs, players, borders, particles…) get the same warp around the camera
+THREE.ShaderChunk.common += `\nvec3 flatWarpB(vec3 w){${WARP_BODY('cameraPosition')}\n}\n`;
+THREE.ShaderChunk.project_vertex = /* glsl */`
+vec4 mvPosition = vec4( transformed, 1.0 );
+#ifdef USE_BATCHING
+  mvPosition = batchingMatrix * mvPosition;
+#endif
+#ifdef USE_INSTANCING
+  mvPosition = instanceMatrix * mvPosition;
+#endif
+mvPosition = modelMatrix * mvPosition;
+mvPosition.xyz = flatWarpB(mvPosition.xyz);
+mvPosition = viewMatrix * mvPosition;
+gl_Position = projectionMatrix * mvPosition;
+`;
+
 const LIGHT_FN = /* glsl */`
 uniform vec3 uSun; uniform vec3 uCam; uniform vec3 uFog; uniform float uFogD; uniform float uNV; uniform float uTime;
 uniform vec4 uL[8]; uniform int uLN;
@@ -77,11 +117,11 @@ export function terrainMaterial(lod = false): THREE.ShaderMaterial {
   if (!U.uDet.value) U.uDet.value = detailTexture();
   return new THREE.ShaderMaterial({
     uniforms: U as any,
-    vertexShader: /* glsl */`
+    vertexShader: /* glsl */`${WARP}
       attribute vec3 color; attribute float sky;
       varying vec3 vCol; varying vec3 vN; varying vec3 vW; varying float vSky;
       void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normal; vCol = color; vSky = sky;
-        gl_Position = projectionMatrix * viewMatrix * w; }`,
+        gl_Position = projectionMatrix * viewMatrix * vec4(flatWarp(w.xyz), 1.0); }`,
     fragmentShader: /* glsl */`
       uniform sampler2D uDet; uniform float uHole;
       varying vec3 vCol; varying vec3 vN; varying vec3 vW; varying float vSky;
@@ -109,13 +149,13 @@ export function terrainMaterial(lod = false): THREE.ShaderMaterial {
 export function floraMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: U as any,
-    vertexShader: /* glsl */`
+    vertexShader: /* glsl */`${WARP}
       attribute vec3 color; attribute float sway; uniform float uTime;
       varying vec3 vCol; varying vec3 vN; varying vec3 vW;
       void main(){ vec4 w = modelMatrix * vec4(position, 1.0);
         float ph = dot(w.xyz, vec3(0.13, 0.17, 0.11));
         w.xyz += vec3(sin(uTime * 1.3 + ph), cos(uTime * 1.1 + ph * 1.3), sin(uTime * 0.9 + ph * 0.7)) * 0.07 * sway;
-        vW = w.xyz; vN = normal; vCol = color; gl_Position = projectionMatrix * viewMatrix * w; }`,
+        vW = w.xyz; vN = normal; vCol = color; gl_Position = projectionMatrix * viewMatrix * vec4(flatWarp(w.xyz), 1.0); }`,
     fragmentShader: /* glsl */`
       varying vec3 vCol; varying vec3 vN; varying vec3 vW;
       ${LIGHT_FN}
@@ -130,7 +170,7 @@ export function floraMaterial(): THREE.ShaderMaterial {
 export function grassMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { ...U, uTex: { value: grassTexture() } } as any,
-    vertexShader: /* glsl */`
+    vertexShader: /* glsl */`${WARP}
       attribute vec3 color; attribute float sway; uniform float uTime; uniform float uWind;
       varying vec3 vCol; varying vec3 vW; varying vec2 vUv;
       void main(){ vec4 w = modelMatrix * vec4(position, 1.0);
@@ -138,7 +178,7 @@ export function grassMaterial(): THREE.ShaderMaterial {
         vec3 up = normalize(w.xyz);
         vec3 t = normalize(cross(up, vec3(0.3, 0.8, 0.5)));
         w.xyz += t * sin(uTime * 2.2 + ph) * 0.12 * sway * uWind;
-        vW = w.xyz; vCol = color; vUv = uv; gl_Position = projectionMatrix * viewMatrix * w; }`,
+        vW = w.xyz; vCol = color; vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4(flatWarp(w.xyz), 1.0); }`,
     fragmentShader: /* glsl */`
       uniform sampler2D uTex; uniform float uGrassFar;
       varying vec3 vCol; varying vec3 vW; varying vec2 vUv;
@@ -177,11 +217,11 @@ export function oceanMesh(land: THREE.Texture): THREE.Mesh {
   const geo = new THREE.IcosahedronGeometry(SEA_R, 64);
   const mat = new THREE.ShaderMaterial({
     uniforms: { ...U, uLand: { value: land } } as any,
-    vertexShader: /* glsl */`
+    vertexShader: /* glsl */`${WARP}
       uniform float uTime; varying vec3 vW; varying vec3 vP;
       void main(){ vec3 p = position; vec3 n = normalize(p);
         float w = sin(dot(p, vec3(0.21, 0.11, 0.17)) + uTime * 1.2) * 0.12 + sin(dot(p, vec3(-0.13, 0.27, 0.07)) + uTime * 1.7) * 0.08;
-        p += n * w; vP = p; vec4 wp = modelMatrix * vec4(p, 1.0); vW = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
+        p += n * w; vP = p; vec4 wp = modelMatrix * vec4(p, 1.0); vW = wp.xyz; gl_Position = projectionMatrix * viewMatrix * vec4(flatWarp(wp.xyz), 1.0); }`,
     fragmentShader: /* glsl */`
       uniform sampler2D uLand;
       varying vec3 vW; varying vec3 vP;
@@ -335,7 +375,8 @@ export function cloudLayer(seed: number): THREE.Group {
     const f = i / (CLOUD_SHELLS - 1);
     const mat = new THREE.ShaderMaterial({
       uniforms: { ...U, ...shared, uF: { value: f } } as any,
-      vertexShader: /* glsl */`varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      vertexShader: /* glsl */`${WARP}
+ varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * vec4(flatWarp(w.xyz), 1.0); }`,
       fragmentShader: /* glsl */`
         uniform sampler2D uTex; uniform sampler2D uDet2; uniform vec3 uSun; uniform vec3 uCam; uniform float uRot; uniform float uF; uniform float uTime;
         varying vec2 vUv; varying vec3 vW;
@@ -371,7 +412,11 @@ export function cloudLayer(seed: number): THREE.Group {
           vec3 col = mix(vec3(0.05, 0.06, 0.09), base, day);
           float dist = length(vW - uCam);
           float fade = 1.0 - smoothstep(1100.0, 2800.0, dist);
-          gl_FragColor = vec4(col, a * (0.55 + 0.25 * uF) * max(fade, 0.3) * (0.3 + 0.7 * day));
+          // when the ground is drawn flat, clouds past the real horizon would stand up as walls: fade them
+          float flatK = 1.0 - smoothstep(90.0, 420.0, length(uCam) - ${SEA_R}.0);
+          float th = acos(clamp(dot(up, normalize(uCam)), -1.0, 1.0));
+          float edgeFade = 1.0 - smoothstep(0.75, 1.15, th) * flatK;
+          gl_FragColor = vec4(col, a * (0.55 + 0.25 * uF) * max(fade, 0.3 * (1.0 - flatK)) * edgeFade * (0.3 + 0.7 * day));
         }`,
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
     });
@@ -394,9 +439,9 @@ export function blockMaterial(trim: boolean): THREE.ShaderMaterial {
   if (!plankTex) { plankTex = plankTexture(false); trimTex = plankTexture(true); }
   return new THREE.ShaderMaterial({
     uniforms: { ...U, uPlank: { value: trim ? trimTex : plankTex } } as any,
-    vertexShader: /* glsl */`
+    vertexShader: /* glsl */`${WARP}
       varying vec3 vN; varying vec3 vW; varying vec2 vUv;
-      void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normal; vUv = uv; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normal; vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4(flatWarp(w.xyz), 1.0); }`,
     fragmentShader: /* glsl */`
       uniform sampler2D uPlank;
       varying vec3 vN; varying vec3 vW; varying vec2 vUv;
@@ -404,7 +449,7 @@ export function blockMaterial(trim: boolean): THREE.ShaderMaterial {
       void main(){
         vec3 base = texture2D(uPlank, vUv).rgb / 255.0 * 255.0;
         vec3 N = normalize(vN);
-        vec3 c = shade(base * 1.08, N, vW, 1.0);
+        vec3 c = shade(base * 1.15, N, vW, 1.0) + base * 0.07 * (0.3 + 0.7 * smoothstep(-0.2, 0.25, dot(normalize(vW), uSun)));
         gl_FragColor = vec4(fog(c, vW), 1.0);
       }`,
   });

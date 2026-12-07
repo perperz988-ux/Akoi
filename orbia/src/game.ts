@@ -58,7 +58,7 @@ export class Game {
   time = 0;
 
   // mods (creative)
-  mod = { ultra: false, flySpeed: 40, noclip: false, walk: 1, jump: 1, gravity: 1, brush: 2, night: false, freeze: false, mobs: true, instant: true };
+  mod = { ultra: false, flySpeed: 40, noclip: false, walk: 1, jump: 1, gravity: 1, brush: 1, night: false, freeze: false, mobs: true, instant: true };
 
   private termMat = terrainMaterial();
   private floraMat = floraMaterial();
@@ -231,7 +231,7 @@ export class Game {
       this.health = saved.health ?? 20; this.hunger = saved.hunger ?? 20;
       this.time = saved.time ?? 0;
       this.inv.load(saved.inv ?? []);
-      if (saved.mod) Object.assign(this.mod, saved.mod);
+      if (saved.mod) { Object.assign(this.mod, saved.mod); if (saved.mod.brush === 2) this.mod.brush = 1; }
       for (const t of saved.torches ?? []) this.addTorch(t[0], t[1], t[2]);
       this.pendingMobs = saved.mobs ?? [];
       this.countries.load(saved.countries, this.world.terrain);
@@ -263,7 +263,6 @@ export class Game {
     this.lastCountry = undefined;
     // settle on the ground
     this.dropToGround();
-    if (!saved) this.buildStarterCabin();
     this.blocks.update();
     if (this.pendingMobs) { this.mobs.load(this.pendingMobs); this.pendingMobs = null; }
     this.applyMode();
@@ -914,7 +913,7 @@ export class Game {
 
   private brushRadius(placing: boolean) {
     if (this.meta.mode === 'creative') return this.mod.brush * (placing ? 0.8 : 1);
-    return placing ? 1.0 : 1.15;
+    return placing ? 0.8 : 0.85; // small, precise holes
   }
 
   /** Material at a world point (placed or natural). */
@@ -1047,56 +1046,6 @@ export class Game {
     this.debris(p, 0xb88a58, 14);
     this.sfx.chop();
     if (!cr) this.give(t === BK.WINDOW ? I.WINDOW_BLOCK : t === BK.DOOR ? I.DOOR_BLOCK : I.PLANK_BLOCK, 1);
-  }
-
-  /** New worlds: an A-frame plank cabin near you (door, windows, triangular gable), on the flattest
-   *  clear spot around, with a plank floor level with the ground at the door. */
-  private buildStarterCabin() {
-    const p = this.player, T = this.world.terrain;
-    const groundAt = (w: THREE.Vector3) => { const d = w.clone().normalize(); return SEA_R + T.surface(d.x, d.y, d.z).h; };
-    let best: { at: THREE.Vector3; fwd: THREE.Vector3; score: number } | null = null;
-    for (const dist of [11, 15, 20, 26]) for (let a = 0; a < 16; a++) {
-      const ang = (a / 16) * Math.PI * 2;
-      const dir = p.fwd.clone().multiplyScalar(Math.cos(ang)).addScaledVector(p.right, Math.sin(ang));
-      const at = p.pos.clone().addScaledVector(dir, dist);
-      const fwd = dir.clone().negate(); // door faces the player
-      const right = new THREE.Vector3().crossVectors(at.clone().normalize(), fwd).normalize();
-      let lo = Infinity, hi = -Infinity;
-      for (let i = -4; i <= 4; i += 2) for (let k = -4; k <= 4; k += 2) {
-        const h = groundAt(at.clone().addScaledVector(right, i).addScaledVector(fwd, k));
-        lo = Math.min(lo, h); hi = Math.max(hi, h);
-      }
-      if (lo < SEA_R + 1.2) continue; // no cabins in water
-      const trees = this.nearbyTrees(at.clone().setLength(lo), 6).length;
-      const score = (hi - lo) + trees * 1.5 + dist * 0.03;
-      if (!best || score < best.score) best = { at, fwd, score };
-    }
-    if (!best) return;
-    const { at, fwd } = best;
-    // floor level = ground at the door, so you can walk straight in
-    const door = at.clone().addScaledVector(fwd, -3.6);
-    const floorR = groundAt(door);
-    const st = this.blocks.newSite(at.clone().setLength(floorR + 0.02), fwd);
-    // remove trees in the way
-    const bc = this.blocks.toWorld(st, 0, 0, 0, 0.5, 0, 0.5, new THREE.Vector3());
-    for (const t of this.nearbyTrees(bc, 7)) {
-      if (Math.hypot(t.x - bc.x, t.y - bc.y, t.z - bc.z) > 6.5) continue;
-      this.world.removedTrees.add(t.id);
-      const c = this.world.get(Math.floor(t.x / CHUNK), Math.floor(t.y / CHUNK), Math.floor(t.z / CHUNK)); if (c) this.remesh(c);
-    }
-    // plank floor (+ foundation down to the ground where it dips)
-    for (let i = -3; i <= 3; i++) for (let k = -3; k <= 3; k++) {
-      const w = this.blocks.toWorld(st, i, 0, k, 0.5, 0, 0.5, new THREE.Vector3());
-      const below = w.length() - groundAt(w);
-      for (let jj = -1; jj >= -1 - Math.min(5, Math.max(0, Math.ceil(below - 0.2))); jj--) this.blocks.add(st, i, jj, k, BK.PLANKS);
-    }
-    this.blocks.buildCabin(st);
-    // hollow out ground poking up inside, and in front of the door
-    for (let k = -4; k <= 3; k++) for (const i of k < -3 ? [0] : [-1.5, 0, 1.5]) {
-      const c = this.blocks.toWorld(st, 0, 0, k, 0.5 + i, k < -3 ? 1.45 : 0.95, 0.5, new THREE.Vector3());
-      const op = { x: c.x, y: c.y, z: c.z, r: k < -3 ? 1.35 : 1.4, add: false, mat: 0 };
-      for (const ch of this.world.sculpt(op)) this.remesh(ch);
-    }
   }
 
   private digTerrain(p: THREE.Vector3, mat: M, cr: boolean) {
@@ -1437,7 +1386,7 @@ export class Game {
       ${rng('jump', 'Súper salto', 1, 10, 0.5)}
       ${rng('gravity', 'Gravedad', 0.1, 2, 0.1)}
       <div class="modsec">Construcción</div>
-      ${rng('brush', 'Tamaño del pincel', 1, 10, 0.5)}
+      ${rng('brush', 'Tamaño del pincel', 0.6, 10, 0.2)}
       ${tog('instant', 'Excavar instantáneo')}
       <div class="chips"><button id="mBomb">💥 Explosión</button><button id="mHill">⛰ Crear colina</button><button id="mPillar">🗼 Torre de piedra</button><button id="mCrater">🕳 Cráter enorme</button></div>
       <div class="modsec">Mundo</div>

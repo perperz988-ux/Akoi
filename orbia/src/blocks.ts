@@ -271,28 +271,4 @@ export class Blocks {
     return this.newSite(new THREE.Vector3().fromArray(s.o), new THREE.Vector3().fromArray(s.f), String(s.id));
   }
   siteData(s: Site) { return { id: s.id, o: s.o.toArray(), f: s.f.toArray() }; }
-
-  /** An A-frame cabin of planks (a triangular gable like the builds in the videos): door, windows. */
-  buildCabin(s: Site) {
-    const W = 3, L = 3; // half sizes → 7 wide, 7 long
-    for (let k = -L; k <= L; k++) {
-      // triangular profile: each layer steps in one block on both sides
-      for (let j = 0; j <= W; j++) {
-        const x = W - j;
-        const end = k === -L || k === L;
-        if (end) {
-          for (let i = -x; i <= x; i++) {
-            if (k === -L && i === 0 && j <= 1) { if (j === 0) { this.add(s, 0, 0, k, BK.DOOR); this.add(s, 0, 1, k, BK.DOOR_TOP); } continue; }
-            const win = k === L && j === 1 && Math.abs(i) === 1;
-            this.add(s, i, j, k, win ? BK.WINDOW : BK.PLANKS);
-          }
-        } else {
-          this.add(s, -x, j, k, BK.PLANKS); this.add(s, x, j, k, BK.PLANKS);
-          if (j === 0 && k === 0) { this.cells.delete(key(s, -x, 0, 0)); this.cells.delete(key(s, x, 0, 0)); this.add(s, -x, 0, 0, BK.WINDOW, 1); this.add(s, x, 0, 0, BK.WINDOW, 1); }
-        }
-      }
-      this.add(s, 0, W + 1, k, BK.PLANKS); // ridge
-    }
-    this.dirty = true;
-  }
 }
