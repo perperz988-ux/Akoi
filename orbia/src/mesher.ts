@@ -10,7 +10,7 @@ const C2 = C * C;
 const cellVert = new Int32Array(C * C * C);
 
 export interface MeshData {
-  pos: Float32Array; nor: Float32Array; col: Float32Array; sky: Float32Array; idx: Uint32Array | Uint16Array;
+  pos: Float32Array; nor: Float32Array; col: Float32Array; sky: Float32Array; dug: Float32Array; idx: Uint32Array | Uint16Array;
   /** candidate ground points for vegetation: x,y,z,nx,ny,nz,h,biome,temp */
   ground: number[];
 }
@@ -20,7 +20,7 @@ const col3 = [0, 0, 0];
 export function meshChunk(w: World, c: Chunk): MeshData | null {
   const d = c.dens;
   if (!d) return null;
-  const pos: number[] = [], nor: number[] = [], col: number[] = [], sky: number[] = [], ground: number[] = [];
+  const pos: number[] = [], nor: number[] = [], col: number[] = [], sky: number[] = [], dug: number[] = [], ground: number[] = [];
   const t = w.terrain;
   const ox = c.ox - 1, oy = c.oy - 1, oz = c.oz - 1;
   let nv = 0;
@@ -68,8 +68,12 @@ export function meshChunk(w: World, c: Chunk): MeshData | null {
     const cave = depth > 2.5 ? Math.max(0.0, 1 - (depth - 2.5) / 9) : 1;
     cellVert[x + y * C + z * C2] = nv++;
     pos.push(px, py, pz); nor.push(nx, ny, nz); col.push(col3[0], col3[1], col3[2]); sky.push(cave * ao + (mat === M.LAMP ? 2 : 0));
+    // how far below the natural surface a soil vertex sits (dug holes): the shader cuts a crisp turf rim from it
+    let dg = 0;
+    if (c.carved && mat === M.NATURAL && soil(t.naturalMat(px, py, pz, Math.max(0, depth), s.biome))) dg = sample(c.carved, lx, ly, lz) / Q;
+    dug.push(dg);
     // vegetation candidate: owned cell, natural, near-flat, at the true surface, above water
-    if (x >= 1 && x <= 32 && y >= 1 && y <= 32 && z >= 1 && z <= 32 && mat === M.NATURAL && Math.abs(depth) < 0.8 && slope > 0.8 && h > 0.6)
+    if (x >= 1 && x <= 32 && y >= 1 && y <= 32 && z >= 1 && z <= 32 && mat === M.NATURAL && depth < 0.2 && depth > -0.8 && slope > 0.8 && h > 0.6)
       ground.push(px, py, pz, nx, ny, nz, h, s.biome, temp);
   }
   // quads: one per sign-changing lattice edge owned by this chunk
@@ -93,9 +97,9 @@ export function meshChunk(w: World, c: Chunk): MeshData | null {
       quad(cv(x - 1, y - 1, z), cv(x, y - 1, z), cv(x, y, z), cv(x - 1, y, z), !a);
     }
   }
-  if (idx.length === 0) return { pos: new Float32Array(0), nor: new Float32Array(0), col: new Float32Array(0), sky: new Float32Array(0), idx: new Uint16Array(0), ground };
+  if (idx.length === 0) return { pos: new Float32Array(0), nor: new Float32Array(0), col: new Float32Array(0), sky: new Float32Array(0), dug: new Float32Array(0), idx: new Uint16Array(0), ground };
   return {
-    pos: new Float32Array(pos), nor: new Float32Array(nor), col: new Float32Array(col), sky: new Float32Array(sky),
+    pos: new Float32Array(pos), nor: new Float32Array(nor), col: new Float32Array(col), sky: new Float32Array(sky), dug: new Float32Array(dug),
     idx: nv > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), ground,
   };
 }
@@ -111,3 +115,5 @@ function sample(d: Int8Array, x: number, y: number, z: number): number {
   const ab = a + (b - a) * ty, ef = e + (f - e) * ty;
   return ab + (ef - ab) * tz;
 }
+
+function soil(m: M) { return m === M.GRASS || m === M.DIRT; }

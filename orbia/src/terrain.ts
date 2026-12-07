@@ -203,9 +203,10 @@ export function groundColor(t: Terrain, s: Surface, mat: M, px: number, py: numb
   // under the sea: sand → mud → dark rock
   if (s.h < -3) { hexTo(s.h < -30 ? 0x5f5c55 : 0xb9a87c, out); }
   // dirt where slightly exposed
-  if (depth > 0.9 && nm === M.DIRT) hexTo(MATS[M.DIRT].color, out);
+  // dug holes (soil below the natural surface): the shader paints the earth, here just no rock tint
+  const dug = nm === M.DIRT || nm === M.GRASS ? smooth(0.1, 0.3, depth) : 0;
   // steep → rock
-  const rock = 1 - smooth(0.55, 0.78, slope);
+  const rock = (1 - smooth(0.55, 0.78, slope)) * (1 - dug);
   if (rock > 0) {
     hexTo(s.biome === Biome.DESERT || s.biome === Biome.SAVANNA ? 0xa8805a : 0x77736d, tmpA);
     mix(out, tmpA, rock);

@@ -338,3 +338,5 @@ textarea.code { width: 100%; height: 76px; border-radius: 10px; background: rgba
 #callui.mini .cu-av { width: 40px; height: 40px; font-size: 18px; } #callui.mini .cu-top b { font-size: 14px; } #callui.mini .cu-cap { display: none; }
 #callui.mini .cu-btns { gap: 10px; } #callui.mini .cu-btns button { width: 42px; height: 42px; font-size: 17px; }
 #callui.mini video { position: relative; height: 110px; border-radius: 10px; }
+#speedo { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); padding: 6px 16px; border-radius: 16px; background: rgba(10,16,28,.6); color: #fff; font-weight: 800; font-size: 18px; pointer-events: none; }
+#speedo.hidden { display: none; }

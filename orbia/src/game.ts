@@ -1,11 +1,12 @@
 // Orbia: game loop, chunk streaming, interaction (dig/sculpt/chop/fight/eat), survival stats, day/night,
 // creative mod menu (ultra flight to orbit), saving.
 import * as THREE from 'three';
-import { World, Chunk, chunkKey } from './world';
+import { World, Chunk, chunkKey, type Op } from './world';
 import { meshChunk } from './mesher';
 import { buildFlora, TREE_INFO, TREE_NAMES, TT, setTreeBlockers } from './flora';
 import { City, planCities, cityAreas, cityRadius } from './cities';
 import { ModernCities } from './modern';
+import { Vehicles, Vehicle } from './vehicles';
 import { SEA_R, CHUNK, DAY_LENGTH, ATMO_H, CORE_R } from './config';
 import { BIOME_NAMES, Biome, M, MATS } from './terrain';
 import { Player } from './player';
@@ -75,6 +76,11 @@ export class Game {
   buildMode = 0;
   cities: City[] = [];
   modern: ModernCities | null = null;
+  vehicles: Vehicles | null = null;
+  driving: Vehicle | null = null;
+  private camBeforeDrive = 0;
+  private routeMesh: THREE.InstancedMesh | null = null;
+  private routeT = 0;
   private cityCheck = 0;
   private inCity?: string;
   private ghostMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xfff2c0, transparent: true, opacity: 0.38, depthWrite: false }));
@@ -122,7 +128,7 @@ export class Game {
   private saveT = 0;
   private lastFrame = 0;
   private spaceShown = false;
-  private target: { kind: 'none' | 'terrain' | 'tree' | 'mob' | 'block' | 'city'; p: THREE.Vector3; n: THREE.Vector3; d: number; tree?: any; mob?: any; cell?: Cell } = { kind: 'none', p: new THREE.Vector3(), n: new THREE.Vector3(), d: 0 };
+  private target: { kind: 'none' | 'terrain' | 'tree' | 'mob' | 'block' | 'city' | 'car'; car?: Vehicle; p: THREE.Vector3; n: THREE.Vector3; d: number; tree?: any; mob?: any; cell?: Cell } = { kind: 'none', p: new THREE.Vector3(), n: new THREE.Vector3(), d: 0 };
 
   constructor(public canvas: HTMLCanvasElement, settings: Settings) {
     this.settings = settings;
@@ -221,6 +227,8 @@ export class Game {
     this.scene.add(this.mobs.group);
     this.player.onLand = s => this.onLand(s);
     this.player.onStep = () => this.sfx.step(false);
+    this.vehicles = new Vehicles(this.world); this.scene.add(this.vehicles.group);
+    this.vehicles.collide = (pos, vel) => { const a = this.blocks.collide(pos, vel, 1.0, 1.4); const b = this.modern?.collide(pos, vel, 1.0, 1.4) ?? false; return a || b; };
     this.player.extraCollide = (pos, vel) => { const a = this.blocks.collide(pos, vel); const b = this.modern?.collide(pos, vel) ?? false; return a || b; };
     progress(0.05, 'Esculpiendo continentes…');
     await tick();
@@ -248,6 +256,7 @@ export class Game {
       this.pendingMobs = saved.mobs ?? [];
       this.countries.load(saved.countries, this.world.terrain);
       this.blocks.load(saved.blocks);
+      this.vehicles.load(saved.vehicles);
     } else {
       this.blocks.clear();
       progress(0.5, 'Buscando un lugar para aterrizar…');
@@ -399,6 +408,9 @@ export class Game {
     this.torches = [];
     this.blocks.clear(); this.blocks.update();
     if (this.modern) { this.modern.clear(); this.scene.remove(this.modern.group); this.modern = null; }
+    if (this.driving) this.exitCar();
+    if (this.vehicles) { this.vehicles.clear(); this.scene.remove(this.vehicles.group); this.vehicles = null; }
+    if (this.routeMesh) this.routeMesh.visible = false;
     [this.ocean, this.lod].forEach(o => { if (o) { this.scene.remove(o); o.geometry.dispose(); } });
     if (this.clouds) { this.scene.remove(this.clouds); this.clouds.traverse(o => (o as THREE.Mesh).geometry?.dispose()); }
   }
@@ -413,6 +425,7 @@ export class Game {
       mobs: this.mobs.serialize(),
       countries: this.countries.list,
       blocks: this.blocks.serialize(),
+      vehicles: this.vehicles?.serialize() ?? [],
     };
     try {
       localStorage.setItem('orbia.w.' + this.meta.id, JSON.stringify(data));
@@ -503,6 +516,7 @@ export class Game {
       ops: this.world.serialize(), time: this.time, spawn: this.player.pos.toArray(), home: this.spawn.toArray(),
       countries: this.countries.list, torches: this.torches.map(t => [t.x, t.y, t.z]),
       blocks: this.blocks.serialize(),
+      vehicles: this.vehicles?.serialize() ?? [],
     };
   }
 
@@ -678,6 +692,7 @@ export class Game {
     g.setAttribute('normal', new THREE.BufferAttribute(md.nor, 3));
     g.setAttribute('color', new THREE.BufferAttribute(md.col, 3));
     g.setAttribute('sky', new THREE.BufferAttribute(md.sky, 1));
+    g.setAttribute('dug', new THREE.BufferAttribute(md.dug, 1));
     g.setIndex(new THREE.BufferAttribute(md.idx, 1));
     g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, this.termMat);
@@ -753,7 +768,11 @@ export class Game {
     // player
     const ctl = this.input.poll();
     const trees = this.nearbyTrees(this.player.pos, 4);
-    if (this.travel) this.updateTravel(dt); else this.player.update(dt, ctl, trees);
+    if (this.travel) this.updateTravel(dt);
+    else if (this.driving) this.driveFrame(dt, ctl);
+    else this.player.update(dt, ctl, trees);
+    this.vehicles?.idle(dt, this.driving);
+    this.updateRoute(dt);
 
     // sun & sky
     const a = (this.time / DAY_LENGTH) * Math.PI * 2, tilt = 0.32;
@@ -934,6 +953,8 @@ export class Game {
     if (bh && bh.t < best) { tg.kind = 'block'; tg.d = bh.t; tg.p.copy(bh.p); tg.n.copy(bh.n); tg.cell = bh.cell; best = bh.t; }
     const ch = this.modern?.raycast(o, d, best);
     if (ch && ch.t < best) { tg.kind = 'city'; tg.d = ch.t; tg.p.copy(o).addScaledVector(d, ch.t); tg.n.copy(ch.n); best = ch.t; }
+    const vh = this.driving ? null : this.vehicles?.pick(o, d, best);
+    if (vh && vh.t < best) { tg.kind = 'car'; tg.car = vh.v; tg.d = vh.t; tg.p.copy(o).addScaledVector(d, vh.t); best = vh.t; }
     // brush preview
     const held = item(this.inv.heldId());
     this.brush.visible = false; // no wireframe sphere: the dig/place spot is shown by the crosshair only
@@ -950,6 +971,7 @@ export class Game {
     else if (tg.kind === 'tree') label = TREE_NAMES[tg.tree.type];
     else if (tg.kind === 'terrain') label = MATS[this.materialAt(tg.p)].name;
     else if (tg.kind === 'block') label = BLOCK_NAMES[tg.cell!.t];
+    else if (tg.kind === 'car') label = 'Carro · toca ✋ para subir';
     else if (tg.kind === 'city') label = tg.n.dot(tg.p.clone().normalize()) > 0.7 ? 'Calle' : 'Edificio';
     $('target').textContent = label;
   }
@@ -977,6 +999,7 @@ export class Game {
     const hd = item(held?.id ?? 0);
     let progress = 0;
     if (this.photoMode) { this.input.useQueued = false; $('digarc').setAttribute('stroke-dashoffset', '119.4'); return; }
+    if (this.driving) { if (this.input.useQueued) { this.input.useQueued = false; this.exitCar(); } return; }
     if (this.input.digging && tg.kind !== 'none') {
       if (tg.kind === 'mob') { if (this.actCd <= 0) this.attack(tg.mob); }
       else if (tg.kind === 'tree') {
@@ -986,6 +1009,14 @@ export class Game {
         const per = cr ? 0.12 : tg.tree.type === TT.ROCK ? (hd?.tool?.type === 'pick' ? 0.5 : 1.4) : 0.65 / Math.sqrt(axe);
         this.digAcc += dt; progress = this.digAcc / per;
         if (this.digAcc >= per) { this.digAcc = 0; this.chop(tg.tree, cr); }
+      } else if (tg.kind === 'city') {
+        // streets and buildings can't be dug
+      } else if (tg.kind === 'car') {
+        const key = 'car';
+        if (this.digTarget !== key) { this.digTarget = key; this.digAcc = 0; }
+        const per = cr ? 0.3 : 1.2;
+        this.digAcc += dt; progress = this.digAcc / per;
+        if (this.digAcc >= per) { this.digAcc = 0; this.vehicles!.remove(tg.car!); this.sfx.chop(); if (!cr) this.give(I.CAR, 1); toast('Recogiste el carro'); }
       } else if (tg.kind === 'block') {
         const c = tg.cell!; const key = 'b' + c.s.id + c.i + ',' + c.j + ',' + c.k;
         if (this.digTarget !== key) { this.digTarget = key; this.digAcc = 0; }
@@ -1021,6 +1052,15 @@ export class Game {
       if (hd?.food !== undefined) { this.eat(hd.id, hd.food, cr); return; }
       if (tg.kind === 'tree' && tg.tree.type === TT.BERRY) { this.chop(tg.tree, cr); return; }
       if (tg.kind === 'block' && tg.cell!.door) { this.useDoor(tg.cell!); return; }
+      if (tg.kind === 'car') { this.enterCar(tg.car!); return; }
+      if ((tg.kind === 'terrain' || tg.kind === 'block' || tg.kind === 'city') && hd?.id === I.CAR) {
+        const up = tg.p.clone().normalize();
+        if (tg.n.dot(up) < 0.5) { toast('Pon el carro en el suelo'); return; }
+        this.vehicles!.add(tg.p.clone().addScaledVector(up, 0.1), this.player.fwd);
+        this.sfx.place(); if (!cr) this.inv.consumeHeld();
+        toast('🚗 Toca el carro con ✋ para subir');
+        return;
+      }
       if ((tg.kind === 'terrain' || tg.kind === 'block' || tg.kind === 'city') && hd?.block) { this.placeBlock(hd.block as BK, cr); return; }
       if ((tg.kind === 'terrain' || tg.kind === 'block' || tg.kind === 'city') && hd?.id === I.TORCH) {
         const p = tg.p.clone().addScaledVector(tg.n, 0.05);
@@ -1106,6 +1146,91 @@ export class Game {
   /** The city you are in, if any. */
   cityAt(p: THREE.Vector3) { return this.cities.find(c => c.dir.angleTo(p) * SEA_R < cityRadius(c)); }
 
+  // ---------------------------------------------------------------- driving
+  private enterCar(v: Vehicle) {
+    this.driving = v; this.camBeforeDrive = this.camMode; this.camMode = 1;
+    this.player.flying = false; this.player.vel.set(0, 0, 0);
+    this.player.fwd.copy(v.fwd); this.player.pitch = -0.25;
+    let sp = document.getElementById('speedo');
+    if (!sp) { sp = document.createElement('div'); sp.id = 'speedo'; $('hud').appendChild(sp); }
+    sp.classList.remove('hidden');
+    toast('🚗 Joystick / WASD para manejar · ✋ o salto para bajar');
+    this.sfx.place();
+  }
+  exitCar() {
+    const v = this.driving; if (!v) return;
+    this.driving = null; this.camMode = this.camBeforeDrive;
+    v.speed = 0;
+    const up = v.pos.clone().normalize(), side = new THREE.Vector3().crossVectors(v.fwd, up).normalize();
+    this.player.pos.copy(v.pos).addScaledVector(side, -2).addScaledVector(up, 1.2);
+    this.player.vel.set(0, 0, 0);
+    document.getElementById('speedo')?.classList.add('hidden');
+  }
+  private driveFrame(dt: number, ctl: { mx: number; mz: number; look: [number, number]; jump: boolean }) {
+    const v = this.driving!, p = this.player;
+    if (ctl.jump) { this.exitCar(); return; }
+    const turn = this.vehicles!.drive(v, dt, { throttle: ctl.mz, steer: ctl.mx });
+    const up = v.pos.clone().normalize();
+    p.up.copy(up);
+    // the view turns with the car; you can still look around
+    p.fwd.addScaledVector(up, -p.fwd.dot(up)).normalize();
+    p.right.crossVectors(p.fwd, up).normalize();
+    const [dx, dy] = ctl.look; ctl.look[0] = 0; ctl.look[1] = 0;
+    const yaw = turn + dx;
+    if (yaw) { p.fwd.multiplyScalar(Math.cos(yaw)).addScaledVector(p.right, Math.sin(yaw)).normalize(); p.right.crossVectors(p.fwd, up).normalize(); }
+    p.pitch = Math.max(-1.2, Math.min(0.8, p.pitch - dy));
+    p.pos.copy(v.pos).addScaledVector(up, 0.35).addScaledVector(v.fwd, -0.4);
+    p.vel.set(0, 0, 0); p.grounded = true;
+    const sp = document.getElementById('speedo'); if (sp) sp.textContent = `${Math.round(Math.abs(v.speed) * 3.6)} km/h`;
+  }
+
+  // ---------------------------------------------------------------- route arrows
+  /** Blue arrows on the ground from you to the destination chosen in Maps. */
+  private updateRoute(dt: number) {
+    const nav = this.phone.nav;
+    if (!this.routeMesh) {
+      const sh = new THREE.Shape();
+      sh.moveTo(0, 0.75); sh.lineTo(0.7, 0.05); sh.lineTo(0.32, 0.05); sh.lineTo(0.32, -0.7); sh.lineTo(-0.32, -0.7); sh.lineTo(-0.32, 0.05); sh.lineTo(-0.7, 0.05); sh.closePath();
+      const g = new THREE.ShapeGeometry(sh); g.rotateX(-Math.PI / 2); g.rotateY(Math.PI); // lies flat, points along +z
+      const m = new THREE.MeshBasicMaterial({ color: 0x2f8bff, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
+      this.routeMesh = new THREE.InstancedMesh(g, m, 48); this.routeMesh.frustumCulled = false; this.routeMesh.renderOrder = 5;
+      this.routeMesh.count = 0; this.scene.add(this.routeMesh);
+    }
+    const rm = this.routeMesh;
+    if (!nav || this.paused) { rm.visible = !!nav && rm.visible; if (!nav) rm.count = 0; return; }
+    rm.visible = true;
+    (rm.material as THREE.MeshBasicMaterial).opacity = 0.6 + 0.3 * Math.sin(U.uTime.value * 4);
+    if ((this.routeT -= dt) > 0) return;
+    this.routeT = 0.25;
+    const a = this.player.pos.clone().normalize(), b = nav.pos.clone().normalize();
+    const total = a.angleTo(b) * SEA_R;
+    const n = Math.min(48, Math.floor((total - 3) / 3.5));
+    const axis = new THREE.Vector3().crossVectors(a, b);
+    if (axis.lengthSq() < 1e-12 || n <= 0) { rm.count = 0; return; }
+    axis.normalize();
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), d = new THREE.Vector3();
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      const s = 3 + i * 3.5;
+      d.copy(a).applyAxisAngle(axis, s / SEA_R);
+      const up = d.clone();
+      // ground (or street) height under the arrow
+      const top = d.clone().multiplyScalar(this.player.pos.length() + 40);
+      const h = this.world.raycast(top.x, top.y, top.z, -up.x, -up.y, -up.z, 120);
+      let r = h >= 0 ? top.length() - h : SEA_R;
+      r = Math.max(r, SEA_R);
+      const ch = this.modern?.raycast(top, up.clone().negate(), 120);
+      if (ch) r = Math.max(r, top.length() - ch.t);
+      const pos = up.clone().multiplyScalar(r + 0.12);
+      const fwd = new THREE.Vector3().crossVectors(axis, up).normalize(); // direction of travel
+      const x = new THREE.Vector3().crossVectors(up, fwd);
+      m.makeBasis(x, up, fwd); q.setFromRotationMatrix(m);
+      m.compose(pos, q, new THREE.Vector3(1, 1, 1));
+      rm.setMatrixAt(k++, m);
+    }
+    rm.count = k; rm.instanceMatrix.needsUpdate = true;
+  }
+
   /** Opens or closes a door you tap. */
   private useDoor(c: Cell) {
     const d = this.blocks.toggleDoor(c);
@@ -1159,7 +1284,9 @@ export class Game {
   private digTerrain(p: THREE.Vector3, mat: M, cr: boolean) {
     const r = this.brushRadius(false);
     if (p.length() < CORE_R + 2) { toast('Has llegado al núcleo de basalto'); return; }
-    const op = { x: p.x, y: p.y, z: p.z, r, add: false, mat: 0 };
+    // small brushes dig a clean pit with straight earth walls and the turf left at the rim; big creative brushes stay round
+    const op: Op = { x: p.x, y: p.y, z: p.z, r, add: false, mat: 0 };
+    if (r <= 1.6) { op.r = Math.max(1.0, r); op.pit = 1.0; }
     const touched = this.world.sculpt(op);
     if (net.active) net.send({ t: 'op', op });
     for (const c of touched) this.remesh(c);

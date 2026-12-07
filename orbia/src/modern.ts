@@ -81,7 +81,7 @@ function facadeMaterial() {
   });
 }
 /** Vertex-coloured things (cars, lamps, people, trees); "glow" parts light up at night. */
-function vcolMaterial() {
+export function vcolMaterial() {
   return vcolMat ??= new THREE.ShaderMaterial({
     uniforms: { ...U } as any, vertexColors: true,
     vertexShader: /* glsl */`${WARP}
@@ -211,6 +211,23 @@ function vbox(G: Geo, x0: number, y0: number, z0: number, x1: number, y1: number
   ];
   for (const [q, n] of faces) for (const t of [[q[0], q[1], q[2]], [q[0], q[2], q[3]]])
     G.tri(t, n, () => { G.col.push(c.r, c.g, c.b); G.glow.push(glow); });
+}
+
+/** A car model (y up, z forward, wheels on y = 0). */
+export function carGeometry(col: number, kind: 'sedan' | 'van' | 'convertible') {
+  const G = new Geo(), big = kind === 'van';
+  const lz = big ? 2.6 : 2.2, w = 0.95, hb = big ? 1.5 : kind === 'convertible' ? 0.85 : 0.95;
+  vbox(G, -w, 0.3, -lz, w, hb, lz, col);
+  if (kind === 'convertible') {
+    vbox(G, -w + 0.12, hb, 0.55, w - 0.12, hb + 0.45, 0.62, 0x9fc6d8);           // windshield
+    vbox(G, -w + 0.15, hb, -0.9, w - 0.15, hb + 0.06, 0.45, 0x2a2018);           // seats floor
+    vbox(G, -w + 0.2, hb, -1.0, -0.1, hb + 0.55, -0.82, 0x3b2a20); vbox(G, 0.1, hb, -1.0, w - 0.2, hb + 0.55, -0.82, 0x3b2a20); // backrests
+    vbox(G, -0.55, hb + 0.1, 0.35, -0.2, hb + 0.4, 0.42, 0x111111);              // steering wheel
+  } else vbox(G, -w + 0.08, hb, big ? -lz + 0.3 : -1.1, w - 0.08, hb + (big ? 0.7 : 0.6), big ? lz - 0.6 : 0.9, 0x1b2733);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) vbox(G, sx * w - 0.12, 0, sz * (lz - 0.75) - 0.35, sx * w + 0.12, 0.7, sz * (lz - 0.75) + 0.35, 0x111111);
+  vbox(G, -w + 0.1, 0.6, lz, -w + 0.45, 0.85, lz + 0.04, 0xfff6d8, 1.4); vbox(G, w - 0.45, 0.6, lz, w - 0.1, 0.85, lz + 0.04, 0xfff6d8, 1.4);
+  vbox(G, -w + 0.1, 0.6, -lz - 0.04, -w + 0.45, 0.85, -lz, 0xff2a1a, 1.2); vbox(G, w - 0.45, 0.6, -lz - 0.04, w - 0.1, 0.85, -lz, 0xff2a1a, 1.2);
+  return G.build('vcol');
 }
 
 // ------------------------------------------------------------------ one live city
@@ -556,15 +573,8 @@ class LiveCity {
       }
       const seg: number[] = []; let len = 0;
       for (let i = 0; i < 4; i++) { const a = pts[i], b = pts[(i + 1) % 4]; seg.push(len); len += Math.hypot(b[0] - a[0], b[1] - a[1]); }
-      const G = new Geo(), col = CAR_COL[Math.floor(r() * CAR_COL.length)];
-      const big = r() < 0.2;
-      const lz = big ? 2.6 : 2.2, w = 0.95, hb = big ? 1.5 : 0.95;
-      vbox(G, -w, 0.3, -lz, w, hb, lz, col);
-      vbox(G, -w + 0.08, hb, big ? -lz + 0.3 : -1.1, w - 0.08, hb + (big ? 0.7 : 0.6), big ? lz - 0.6 : 0.9, 0x1b2733);
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) vbox(G, sx * w - 0.12, 0, sz * (lz - 0.75) - 0.35, sx * w + 0.12, 0.7, sz * (lz - 0.75) + 0.35, 0x111111);
-      vbox(G, -w + 0.1, 0.6, lz, -w + 0.45, 0.85, lz + 0.04, 0xfff6d8, 1.4); vbox(G, w - 0.45, 0.6, lz, w - 0.1, 0.85, lz + 0.04, 0xfff6d8, 1.4);
-      vbox(G, -w + 0.1, 0.6, -lz - 0.04, -w + 0.45, 0.85, -lz, 0xff2a1a, 1.2); vbox(G, w - 0.45, 0.6, -lz - 0.04, w - 0.1, 0.85, -lz, 0xff2a1a, 1.2);
-      const mesh = new THREE.Mesh(G.build('vcol'), vcolMaterial()); mesh.frustumCulled = false; mesh.matrixAutoUpdate = false;
+      const col = CAR_COL[Math.floor(r() * CAR_COL.length)];
+      const mesh = new THREE.Mesh(carGeometry(col, r() < 0.2 ? 'van' : 'sedan'), vcolMaterial()); mesh.frustumCulled = false; mesh.matrixAutoUpdate = false;
       this.group.add(mesh); this.disposables.push(mesh.geometry);
       const vmax = 7 + r() * 4;
       this.cars.push({ pts, seg, len, s: r() * len, v: vmax, vmax, mesh, x: 0, z: 0, hx: 1, hz: 0, yaw: 0 });

@@ -118,13 +118,13 @@ export function terrainMaterial(lod = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: U as any,
     vertexShader: /* glsl */`${WARP}
-      attribute vec3 color; attribute float sky;
-      varying vec3 vCol; varying vec3 vN; varying vec3 vW; varying float vSky;
-      void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normal; vCol = color; vSky = sky;
+      attribute vec3 color; attribute float sky; attribute float dug;
+      varying vec3 vCol; varying vec3 vN; varying vec3 vW; varying float vSky; varying float vDug;
+      void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normal; vCol = color; vSky = sky; vDug = dug;
         gl_Position = projectionMatrix * viewMatrix * vec4(flatWarp(w.xyz), 1.0); }`,
     fragmentShader: /* glsl */`
       uniform sampler2D uDet; uniform float uHole;
-      varying vec3 vCol; varying vec3 vN; varying vec3 vW; varying float vSky;
+      varying vec3 vCol; varying vec3 vN; varying vec3 vW; varying float vSky; varying float vDug;
       ${LIGHT_FN}
       void main(){
         ${lod ? 'if (uHole > 0.0 && length(vW - uCam) < uHole) discard;' : ''}
@@ -136,6 +136,17 @@ export function terrainMaterial(lod = false): THREE.ShaderMaterial {
         float camD = length(vW - uCam);
         float fine = mix(0.72 + 0.56 * d1.r, 1.0, smoothstep(30.0, 90.0, camD));
         vec3 base = vCol * fine * (0.86 + 0.28 * d2.g);
+        // dug holes: a crisp, slightly ragged turf rim, then brown earth down the walls and floor
+        if (vDug > 0.05) {
+          float cut = smoothstep(0.30, 0.36, vDug + (d1.g - 0.5) * 0.22);
+          vec3 earth = vec3(0.52, 0.37, 0.24) * (0.8 + 0.4 * d1.r);
+          // shadow just under the overhanging turf, and the pit gets darker toward the floor
+          earth *= 1.0 - 0.45 * smoothstep(0.34, 0.42, vDug) * (1.0 - smoothstep(0.42, 0.75, vDug));
+          earth *= 1.0 - 0.35 * smoothstep(0.5, 1.6, vDug);
+          base = mix(base, earth, cut);
+          // the turf lip right at the edge catches light
+          base *= 1.0 + 0.18 * smoothstep(0.18, 0.3, vDug) * (1.0 - cut);
+        }
         // micro-normal from detail for a rougher, rocky look
         N = normalize(N + (vec3(d1.b, d1.r, d2.b) - 0.5) * 0.35 * (1.0 - smoothstep(20.0, 60.0, camD)));
         float sky = min(vSky, 1.0);

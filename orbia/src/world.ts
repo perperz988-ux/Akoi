@@ -9,7 +9,8 @@ const S2 = S * S, S3 = S2 * S;
 export const Q = 24;               // quantisation: density * Q stored in Int8 (±5.3 m)
 const G = 11, GS = 4;              // coarse grid for expensive noise (every 4 m)
 
-export interface Op { x: number; y: number; z: number; r: number; add: boolean; mat: number; }
+/** pit: dig a straight-walled hole (cylinder along the local up) instead of a sphere. */
+export interface Op { x: number; y: number; z: number; r: number; add: boolean; mat: number; pit?: number; }
 
 export class Chunk {
   key: string;
@@ -17,6 +18,8 @@ export class Chunk {
   ox: number; oy: number; oz: number;
   dens: Int8Array | null = null;   // null → uniform
   mat: Uint8Array | null = null;
+  /** original density of lattice points carved away by digging (0 = untouched): marks dug earth for colouring */
+  carved: Int8Array | null = null;
   uniform = 0;                     // value when dens === null
   /** coarse grid of (h, temp, humid) for colouring */
   hgrid: Float32Array | null = null;
@@ -124,7 +127,7 @@ export class World {
       }
     }
     c.dens = dens;
-    c.mat = null;
+    c.mat = null; c.carved = null;
     if (ops) { for (const oi of ops) this.applyOp(c, this.ops[oi]); }
     else if (min > 0 || max < 0) { c.uniform = min > 0 ? min : max; c.dens = null; } // no surface
     c.dirty = true;
@@ -166,19 +169,32 @@ export class World {
     const ya = Math.max(0, Math.floor(ly - m)), yb = Math.min(S - 1, Math.ceil(ly + m));
     const za = Math.max(0, Math.floor(lz - m)), zb = Math.min(S - 1, Math.ceil(lz + m));
     if (xa > xb || ya > yb || za > zb) return;
+    const ol = Math.hypot(op.x, op.y, op.z) || 1, ux = op.x / ol, uy = op.y / ol, uz = op.z / ol;
     for (let z = za; z <= zb; z++) for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) {
       const i = x + y * S + z * S2;
       const wx = c.ox - 1 + x, wy = c.oy - 1 + y, wz = c.oz - 1 + z;
       // never carve the core
       if (!op.add && Math.hypot(wx, wy, wz) < CORE_R + 1) continue;
-      const sd = Math.hypot(x - lx, y - ly, z - lz) - op.r; // <0 inside the brush
+      let sd: number; // <0 inside the brush
+      if (op.pit) {
+        // straight-walled hole: radius r around the up axis, from 1.5 m above down to `pit` below the centre
+        const vx = x - lx, vy = y - ly, vz = z - lz;
+        const al = vx * ux + vy * uy + vz * uz;
+        const rad = Math.hypot(vx - al * ux, vy - al * uy, vz - al * uz);
+        const dx = rad - op.r, dy = Math.max(-al - op.pit, al - 1.5);
+        sd = Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0);
+      } else sd = Math.hypot(x - lx, y - ly, z - lz) - op.r;
       const q = Math.max(-127, Math.min(127, Math.round(-sd * Q)));
       if (op.add) {
         if (q > dens[i]) {
           dens[i] = q;
+          if (c.carved) c.carved[i] = 0;
           if (q > -Q * 0.9) { if (!c.mat) c.mat = new Uint8Array(S3); c.mat[i] = op.mat; }
         }
-      } else if (-q < dens[i]) dens[i] = -q;
+      } else if (-q < dens[i]) {
+        if (dens[i] > 0) { if (!c.carved) c.carved = new Int8Array(S3); if (dens[i] > c.carved[i]) c.carved[i] = dens[i]; }
+        dens[i] = -q;
+      }
     }
   }
 

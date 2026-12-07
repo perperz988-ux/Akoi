@@ -238,6 +238,14 @@ export function itemIcon(id: number): string {
         g.strokeStyle = 'rgba(40,25,10,.6)'; g.lineWidth = 1.5; g.strokeRect(4, 4, 40, 40);
         break;
       }
+      case 'car': {
+        g.fillStyle = '#d32f2f'; g.beginPath(); g.moveTo(5, 30); g.lineTo(9, 22); g.lineTo(16, 21); g.lineTo(21, 14); g.lineTo(32, 14); g.lineTo(37, 21); g.lineTo(43, 23); g.lineTo(43, 32); g.lineTo(5, 32); g.closePath(); g.fill();
+        g.fillStyle = '#9fc6d8'; g.beginPath(); g.moveTo(22, 16); g.lineTo(26, 16); g.lineTo(26, 21); g.lineTo(18.5, 21); g.closePath(); g.fill(); g.fillRect(28, 16, 4, 5);
+        g.fillStyle = '#222'; for (const x of [14, 35]) { g.beginPath(); g.arc(x, 32, 5, 0, 7); g.fill(); }
+        g.fillStyle = '#bbb'; for (const x of [14, 35]) { g.beginPath(); g.arc(x, 32, 2, 0, 7); g.fill(); }
+        g.fillStyle = '#fff6c8'; g.fillRect(40, 24, 3, 3);
+        break;
+      }
       case 'stick': g.strokeStyle = hex(col); g.lineWidth = 5; g.beginPath(); g.moveTo(12, 38); g.lineTo(36, 10); g.stroke(); break;
       case 'lump': g.fillStyle = hex(col); g.beginPath(); g.moveTo(10, 30); g.lineTo(18, 12); g.lineTo(34, 10); g.lineTo(40, 28); g.lineTo(28, 40); g.closePath(); g.fill(); g.fillStyle = hex(col, 1.4); g.fillRect(20, 16, 6, 4); break;
       case 'ingot': g.fillStyle = hex(col, 0.8); g.beginPath(); g.moveTo(6, 32); g.lineTo(14, 20); g.lineTo(42, 20); g.lineTo(42, 32); g.closePath(); g.fill(); g.fillStyle = hex(col, 1.15); g.fillRect(14, 20, 28, 6); break;

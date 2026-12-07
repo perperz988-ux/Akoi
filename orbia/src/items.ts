@@ -22,7 +22,7 @@ export const I = {
   WAXE: 114, SAXE: 115, IAXE: 116, DAXE: 117,
   WSHOVEL: 118, SSHOVEL: 119, ISHOVEL: 120, DSHOVEL: 121,
   WSWORD: 122, SSWORD: 123, ISWORD: 124, DSWORD: 125,
-  APPLE: 130, MEAT: 131, COOKED: 132, BERRIES: 133, BREAD: 134, TORCH: 135, PHONE: 140, ROCKET: 141, PLANK_BLOCK: 150, WINDOW_BLOCK: 151, DOOR_BLOCK: 152, DOOR_LEAF: 153,
+  APPLE: 130, MEAT: 131, COOKED: 132, BERRIES: 133, BREAD: 134, TORCH: 135, PHONE: 140, ROCKET: 141, PLANK_BLOCK: 150, WINDOW_BLOCK: 151, DOOR_BLOCK: 152, DOOR_LEAF: 153, CAR: 154,
 } as const;
 
 const add = (d: ItemDef) => ITEMS.set(d.id, d);
@@ -43,6 +43,7 @@ add({ id: I.PLANK_BLOCK, name: 'Pared de tablas', stack: 99, color: 0xb88a58, ic
 add({ id: I.WINDOW_BLOCK, name: 'Pared con ventana', stack: 99, color: 0xb88a58, icon: 'window', block: 2 });
 add({ id: I.DOOR_BLOCK, name: 'Marco de puerta', stack: 99, color: 0xb88a58, icon: 'doorframe', block: 3 });
 add({ id: I.DOOR_LEAF, name: 'Puerta', stack: 99, color: 0x9a6a3c, icon: 'door', block: 5 });
+add({ id: I.CAR, name: 'Carro', stack: 1, color: 0xd32f2f, icon: 'car' });
 const TN = ['madera', 'piedra', 'hierro', 'diamante'];
 const TC = [0xa8834f, 0x8a8680, 0xe0e0e0, 0x5ee6e0];
 const SP = [2, 4, 6.5, 9], DUR = [60, 132, 251, 1562];
@@ -132,6 +133,8 @@ export const RECIPES: Recipe[] = [
   { out: I.WINDOW_BLOCK, n: 1, need: [[M.PLANKS, 2], [I.STICK, 4]] },
   { out: I.DOOR_BLOCK, n: 1, need: [[M.WOOD, 2], [I.STICK, 2]] },
   { out: I.DOOR_LEAF, n: 1, need: [[M.PLANKS, 3], [M.WOOD, 1]] },
+  // a car: stone for the body, wood for the seats and frame, sticks for the axles and wheel
+  { out: I.CAR, n: 1, need: [[M.STONE, 6], [M.WOOD, 4], [I.STICK, 4]] },
   { out: I.ROCKET, n: 1, need: [[I.IRON, 6], [I.COAL, 4], [M.GLASSY, 2], [I.GOLD, 1]] },
 ];
 
