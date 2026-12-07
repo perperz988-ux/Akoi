@@ -374,7 +374,7 @@ export class Phone {
   private async maps(body: HTMLElement) {
     body.innerHTML = `<div class="mp">
       <canvas id="mpC"></canvas><canvas id="mpO"></canvas>
-      <div class="mp-search"><button id="mpQ">🔍 Buscar un lugar o bioma…</button></div>
+      <div class="mp-search"><button id="mpQ">🔍 Buscar un lugar o bioma…</button><button id="mpCity" class="mp-city hidden"></button></div>
       <div class="mp-btns"><button id="mpLayer" title="Capas">◧</button><button id="mpIn">＋</button><button id="mpOut">－</button><button id="mpMe" title="Mi ubicación">◎</button></div>
       <div class="mp-scale" id="mpScale"></div>
       <div class="mp-sheet hidden" id="mpSheet"></div>
@@ -382,6 +382,7 @@ export class Phone {
       <div class="mp-busy" id="mpBusy"></div>
       ${this.draw ? `<div class="mp-draw"><span id="mdInfo">Toca el mapa para marcar la frontera</span><button id="mdUndo">↶</button><button id="mdCircle" title="Zona alrededor de mí">◯ Aquí</button><button id="mdOk" class="go">✓ Listo</button><button id="mdX">✕</button></div>` : ''}
     </div>`;
+    this.cityChip();
     if (this.draw) {
       $('mpQ').parentElement!.style.display = 'none';
       $('mdUndo').onclick = () => { this.draw!.pop(); this.drawInfo(); this.drawOverlay(); };
@@ -858,7 +859,28 @@ export class Phone {
 
   // ------------------------------------------------------------------ per-frame (navigation arrow)
   private navT = 0;
+  /** The nearest city and how far it is (0 when you are in it). */
+  nearestCity() {
+    const p = this.g.player.pos;
+    let best: { name: string; pos: THREE.Vector3; d: number; inside: boolean } | null = null;
+    for (const c of this.g.cities ?? []) {
+      const pos = c.dir.clone().multiplyScalar(SEA_R + 2), dc = this.dist(p, pos);
+      if (!best || dc < best.d) best = { name: c.name, pos, d: dc, inside: this.g.cityAt(p)?.id === c.id };
+    }
+    return best;
+  }
+  private cityChip() {
+    const el = document.getElementById('mpCity'); if (!el) return;
+    const n = this.nearestCity();
+    if (!n || this.draw) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    el.innerHTML = n.inside ? `🏙 Estás en <b>${n.name}</b>` : `🏙 <b>${n.name}</b> está a <b>${this.fmtDist(n.d)}</b>`;
+    el.onclick = () => { this.center.copy(n.pos).normalize(); this.follow = false; this.select({ name: 'Ciudad ' + n.name, pos: n.pos, kind: 'city' }); };
+  }
+
+  private chipT = 0;
   update(dt: number) {
+    if (this.isOpen && this.app === 'maps' && (this.chipT -= dt) < 0) { this.chipT = 0.25; this.cityChip(); }
     this.navT -= dt;
     if (!this.nav || this.navT > 0) return;
     this.navT = 0.1;
