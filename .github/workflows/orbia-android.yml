@@ -1,0 +1,48 @@
+name: Orbia Android APK
+
+on:
+  push:
+    paths: [ 'orbia/**', '.github/workflows/orbia-android.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: orbia
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: orbia/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Accept Android licenses (SDK is preinstalled on ubuntu-latest)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+      - name: Install & build web bundle
+        run: |
+          npm ci
+          npm run build
+      - name: Sync Capacitor
+        run: npx cap sync android
+      - name: Build debug APK
+        working-directory: orbia/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../Orbia.apk
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbia-apk
+          path: orbia/Orbia.apk
+      - name: Publish as "orbia-latest" pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete orbia-latest --yes --cleanup-tag || true
+          gh release create orbia-latest Orbia.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Orbia (APK de prueba)" --notes "APK de depuración de Orbia generado automáticamente desde ${GITHUB_REF_NAME}."

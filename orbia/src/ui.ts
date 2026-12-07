@@ -52,6 +52,9 @@ export function buildDOM(root: HTMLElement) {
   <h2>Mundos <button class="close" data-close="worlds">✕</button></h2>
   <div id="wlist"></div>
   <button class="btn primary" id="wNew">＋ Crear mundo nuevo</button>
+  <button class="btn" id="wImport">⬇ Importar mundo</button>
+  <div id="wImpBox" class="hidden"><textarea id="wImpText" placeholder="Pega aquí el código del mundo" style="width:100%;height:90px;border-radius:10px;background:rgba(0,0,0,.35);color:#fff;border:1px solid rgba(255,255,255,.2);padding:10px;font-size:13px;user-select:text;-webkit-user-select:text"></textarea><button class="btn primary" id="wImpGo">Importar</button></div>
+  <div id="wExpBox" class="hidden"><div class="hint">Código del mundo (cópialo y guárdalo; pégalo en Importar en otro dispositivo):</div><textarea id="wExpText" readonly style="width:100%;height:90px;border-radius:10px;background:rgba(0,0,0,.35);color:#fff;border:1px solid rgba(255,255,255,.2);padding:10px;font-size:12px;user-select:text;-webkit-user-select:text"></textarea><button class="btn" id="wExpCopy">📋 Copiar</button></div>
 </div></div>
 
 <div id="newworld" class="screen hidden"><div class="panel">
@@ -74,6 +77,7 @@ export function buildDOM(root: HTMLElement) {
   <div class="set"><span>Campo de visión<small id="sFv"></small></span><input type="range" id="sF" min="60" max="100" step="5" /></div>
   <div class="set"><span>Volumen<small id="sVv"></small></span><input type="range" id="sV" min="0" max="1" step="0.1" /></div>
   <div class="set"><span>Hierba y flores<small>Desactívala en teléfonos lentos</small></span><button class="tog" id="sG"></button></div>
+  <div class="set"><span>Sombras en tiempo real<small>Desactívalas si el teléfono se calienta</small></span><button class="tog" id="sSh"></button></div>
   <div class="set"><span>Mostrar FPS</span><button class="tog" id="sFps"></button></div>
 </div></div>
 
@@ -101,6 +105,7 @@ export function buildDOM(root: HTMLElement) {
   <button class="btn primary" id="pResume">Continuar</button>
   <label class="f">Modo de juego</label>
   <div class="seg" id="pMode"><button data-m="survival">Supervivencia</button><button data-m="creative">Creativo</button></div>
+  <button class="btn" id="pSave">💾 Guardar mundo</button>
   <button class="btn" id="pChar">👤 Personaje y skins</button>
   <button class="btn" id="pSettings">⚙ Ajustes</button>
   <button class="btn" id="pHelp">❔ Controles</button>

@@ -24,11 +24,17 @@ function renderWorlds() {
   const list = worlds().sort((a, b) => b.played - a.played);
   $('wlist').innerHTML = list.length ? list.map(w => `
     <div class="world"><div class="nm"><b>${esc(w.name)}</b><small>${w.mode === 'creative' ? 'Creativo' : 'Supervivencia'} · semilla ${w.seed} · ${new Date(w.played).toLocaleDateString()}</small></div>
-    <button data-play="${w.id}">Jugar</button><button class="del" data-del="${w.id}">🗑</button></div>`).join('') : '<div class="hint">Todavía no tienes mundos.</div>';
+    <button data-play="${w.id}">Jugar</button><button class="del" data-exp="${w.id}" style="background:rgba(255,255,255,.12)">⤴</button><button class="del" data-del="${w.id}">🗑</button></div>`).join('') : '<div class="hint">Todavía no tienes mundos.</div>';
   $('wlist').querySelectorAll<HTMLElement>('[data-play]').forEach(b => b.addEventListener('click', () => {
     const w = worlds().find(x => x.id === b.dataset.play)!;
     const saved = JSON.parse(localStorage.getItem('orbia.w.' + w.id) || 'null');
     launch(w, saved);
+  }));
+  $('wlist').querySelectorAll<HTMLElement>('[data-exp]').forEach(b => b.addEventListener('click', () => {
+    const w = worlds().find(x => x.id === b.dataset.exp)!;
+    const code = 'ORBIA1:' + btoa(unescape(encodeURIComponent(JSON.stringify({ meta: w, data: JSON.parse(localStorage.getItem('orbia.w.' + w.id) || 'null') }))));
+    ($('wExpText') as HTMLTextAreaElement).value = code;
+    show('wExpBox'); hide('wImpBox');
   }));
   $('wlist').querySelectorAll<HTMLElement>('[data-del]').forEach(b => b.addEventListener('click', () => {
     if (!armed(b, '¿Seguro?')) return;
@@ -69,6 +75,22 @@ function tryFullscreen() {
     d.requestFullscreen().then(() => (screen.orientation as any)?.lock?.('landscape').catch(() => {})).catch(() => {});
   }
 }
+
+$('wImport').addEventListener('click', () => { show('wImpBox'); hide('wExpBox'); });
+$('wExpCopy').addEventListener('click', async () => {
+  const t = $('wExpText') as HTMLTextAreaElement;
+  try { await navigator.clipboard.writeText(t.value); toast('Código copiado'); } catch { t.select(); toast('Selecciona y copia el texto'); }
+});
+$('wImpGo').addEventListener('click', () => {
+  try {
+    const raw = ($('wImpText') as HTMLTextAreaElement).value.trim();
+    const obj = JSON.parse(decodeURIComponent(escape(atob(raw.replace(/^ORBIA1:/, '')))));
+    const meta: WorldMeta = { ...obj.meta, id: Date.now().toString(36), name: obj.meta.name + ' (importado)', played: Date.now() };
+    localStorage.setItem('orbia.w.' + meta.id, JSON.stringify(obj.data));
+    localStorage.setItem('orbia.index', JSON.stringify([...worlds(), meta]));
+    hide('wImpBox'); renderWorlds(); toast('Mundo importado');
+  } catch { toast('Código de mundo no válido'); }
+});
 
 // ---------------- title
 $('tPlay').addEventListener('click', () => { game.sfx.unlock(); renderWorlds(); show('worlds'); });
@@ -147,6 +169,7 @@ function openSettings() {
   bind('sV', 'vol', v => Math.round(v * 100) + '%');
   const tg = (id: string, key: 'grass' | 'fps') => { const b = $(id); b.classList.toggle('on', s[key]); b.onclick = () => { s[key] = !s[key]; b.classList.toggle('on', s[key]); game.applySettings(); persist(); }; };
   tg('sG', 'grass'); tg('sFps', 'fps');
+  const sh = $('sSh'); sh.classList.toggle('on', s.sh); sh.onclick = () => { s.sh = !s.sh; sh.classList.toggle('on', s.sh); game.applySettings(); persist(); };
   show('settings');
 }
 function persist() { localStorage.setItem('orbia.settings', JSON.stringify(game.settings)); }
@@ -163,6 +186,7 @@ $('bInv').addEventListener('click', () => game.openInventory());
 $('bMod').addEventListener('click', () => game.openMod());
 $('pResume').addEventListener('click', () => { hide('pause'); game.closeOverlay(); });
 $('pSettings').addEventListener('click', () => openSettings());
+$('pSave').addEventListener('click', () => { if (game.save()) toast('💾 Mundo guardado'); });
 $('pHelp').addEventListener('click', () => show('help'));
 $('pMode').querySelectorAll<HTMLElement>('button').forEach(b => b.addEventListener('click', () => {
   game.meta.mode = b.dataset.m as Mode;

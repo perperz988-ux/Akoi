@@ -8,20 +8,21 @@ import { SEA_R, CHUNK, DAY_LENGTH, ATMO_H, CORE_R } from './config';
 import { BIOME_NAMES, Biome, M, MATS } from './terrain';
 import { Player } from './player';
 import { Input } from './input';
-import { Mobs, MobType } from './mobs';
+import { Mobs, MobType, MOBS } from './mobs';
 import { Inventory } from './inventory';
 import { ITEMS, I, item, mineDrop, digTime, canHarvest, RECIPES } from './items';
 import { U, terrainMaterial, floraMaterial, grassMaterial, oceanMesh, lodPlanet, skyDome, atmosphereShell, cloudLayer, moonMesh, setFogFromSky, buildLandMap } from './render';
 import { Sfx } from './audio';
+import { Shadows, caster } from './shadows';
 import { $, slotHTML, toast, show, hide } from './ui';
 import { itemIcon } from './textures';
 import { buildAvatar, buildFPArm, animateAvatar, loadSkinTexture, currentSkinURL, Avatar, nameTag, playerName } from './skin';
 
 export type Mode = 'survival' | 'creative';
 export interface WorldMeta { id: string; name: string; seed: number; mode: Mode; created: number; played: number; }
-export interface Settings { rd: number; q: number; sens: number; fov: number; vol: number; grass: boolean; fps: boolean; }
+export interface Settings { rd: number; q: number; sens: number; fov: number; vol: number; grass: boolean; fps: boolean; sh: boolean; }
 
-export const DEFAULT_SETTINGS: Settings = { rd: 80, q: 1, sens: 1, fov: 75, vol: 0.7, grass: true, fps: false };
+export const DEFAULT_SETTINGS: Settings = { rd: 80, q: 1, sens: 1, fov: 75, vol: 0.7, grass: true, fps: false, sh: true };
 
 interface Torch { x: number; y: number; z: number; obj: THREE.Object3D; }
 
@@ -62,6 +63,8 @@ export class Game {
   private sunLight = new THREE.DirectionalLight(0xffffff, 1.2);
   private hemi = new THREE.HemisphereLight(0xbcd4ff, 0x4a3a2a, 0.5);
   private chunkGroup = new THREE.Group();
+  shadows = new Shadows();
+  private pendingMobs: number[][] | null = null;
   private queue: Chunk[] = [];
   private lastStream = new THREE.Vector3(1e9, 0, 0);
   private streamT = 0;
@@ -101,7 +104,7 @@ export class Game {
     this.resize();
 
     this.scene.add(this.sky, this.chunkGroup, this.atmo, this.moon, this.sunLight, this.sunLight.target, this.hemi, this.torchGroup);
-    this.brush = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.25, depthWrite: false }));
+    this.brush = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.14, depthWrite: false }));
     this.brush.visible = false; this.scene.add(this.brush);
     // view-model hand
     this.setSkin(currentSkinURL());
@@ -129,6 +132,7 @@ export class Game {
     if (this.avatar) this.scene.remove(this.avatar.root);
     this.avatar = buildAvatar(this.skinTex);
     this.avatar.root.visible = false;
+    caster(this.avatar.root);
     this.scene.add(this.avatar.root);
     this.setName(playerName());
     this.handId = -1; // re-attach held item
@@ -155,6 +159,7 @@ export class Game {
     this.input.sens = s.sens;
     this.sfx.setVolume(s.vol);
     U.uGrassFar.value = s.q === 0 ? 0 : s.q === 1 ? 34 : 55;
+    this.shadows.configure(s.q, s.sh);
     $('info').style.display = '';
     this.resize();
   }
@@ -197,6 +202,7 @@ export class Game {
       this.inv.load(saved.inv ?? []);
       if (saved.mod) Object.assign(this.mod, saved.mod);
       for (const t of saved.torches ?? []) this.addTorch(t[0], t[1], t[2]);
+      this.pendingMobs = saved.mobs ?? [];
     } else {
       progress(0.5, 'Buscando un lugar para aterrizar…');
       await tick();
@@ -221,6 +227,7 @@ export class Game {
     }
     // settle on the ground
     this.dropToGround();
+    if (this.pendingMobs) { this.mobs.load(this.pendingMobs); this.pendingMobs = null; }
     this.applyMode();
     this.renderHotbar();
     this.running = true; this.paused = false;
@@ -304,13 +311,14 @@ export class Game {
     [this.ocean, this.lod, this.clouds].forEach(o => { if (o) { this.scene.remove(o); o.geometry.dispose(); } });
   }
 
-  save() {
-    if (!this.world || !this.meta) return;
+  save(): boolean {
+    if (!this.world || !this.meta) return false;
     const p = this.player;
     const data = {
       ops: this.world.serialize(), spawn: this.spawn.toArray(), pos: p.pos.toArray(), fwd: p.fwd.toArray(), pitch: p.pitch,
       flying: p.flying, health: this.health, hunger: this.hunger, time: this.time, inv: this.inv.toJSON(), mod: this.mod,
       torches: this.torches.map(t => [+t.x.toFixed(2), +t.y.toFixed(2), +t.z.toFixed(2)]),
+      mobs: this.mobs.serialize(),
     };
     try {
       localStorage.setItem('orbia.w.' + this.meta.id, JSON.stringify(data));
@@ -319,7 +327,8 @@ export class Game {
       const i = idx.findIndex(w => w.id === this.meta.id);
       if (i >= 0) idx[i] = this.meta; else idx.push(this.meta);
       localStorage.setItem('orbia.index', JSON.stringify(idx));
-    } catch { toast('⚠ No se pudo guardar (almacenamiento lleno)'); }
+      return true;
+    } catch { toast('⚠ No se pudo guardar (almacenamiento lleno)'); return false; }
   }
 
   // ------------------------------------------------------------------ chunk streaming
@@ -382,6 +391,7 @@ export class Game {
     g.setIndex(new THREE.BufferAttribute(md.idx, 1));
     g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, this.termMat);
+    caster(mesh);
     this.chunkGroup.add(mesh);
     c.mesh = mesh;
     const f = buildFlora(md.ground, this.world.terrain.seed, this.world.removedTrees, this.settings.grass && this.settings.q > 0);
@@ -395,7 +405,8 @@ export class Game {
       fg.setAttribute('sway', new THREE.Float32BufferAttribute(f.sway, 1));
       fg.setIndex(f.pos.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(f.idx, 1) : new THREE.Uint16BufferAttribute(f.idx, 1));
       fg.computeBoundingSphere();
-      grp.add(new THREE.Mesh(fg, this.floraMat));
+      const fm = new THREE.Mesh(fg, this.floraMat); caster(fm);
+      grp.add(fm);
     }
     if (f.gidx.length) {
       const gg = new THREE.BufferGeometry();
@@ -464,7 +475,9 @@ export class Game {
     this.updateTarget();
     this.interact(dt);
     if (!cr) this.survival(dt);
-    this.mobs.update(dt, this.player.pos, dayP, !cr || this.mod.mobs, !cr, (d, from) => this.damage(d, 'Te atacó una Sombra', from), this.player.altitude() < 120 && (!cr || this.mod.mobs));
+    const pr = this.player.pos.length();
+    const underground = SEA_R + this.world.terrain.height(up.x, up.y, up.z) - pr > 5;
+    this.mobs.update(dt, this.player.pos, dayP, !cr || this.mod.mobs, !cr, (d, from, who) => this.damage(d, `Te atacó: ${who}`, from), this.player.altitude() < 120 && (!cr || this.mod.mobs), underground);
     this.updateParticles(dt);
     this.updateTorches(dt);
 
@@ -482,6 +495,8 @@ export class Game {
     this.saveT += dt;
     if (this.saveT > 30) { this.saveT = 0; this.save(); }
     this.updateHUD(dt);
+    if (this.player.altitude() < 300) this.shadows.update(this.renderer, this.scene, this.player.pos, sun, up.dot(sun), this.fps < 35);
+    else U.uShadowOn.value = 0;
     this.render();
   }
 
@@ -598,7 +613,7 @@ export class Game {
     }
     // brush preview
     const held = item(this.inv.heldId());
-    this.brush.visible = tg.kind === 'terrain' && !this.paused;
+    this.brush.visible = tg.kind === 'terrain' && !this.paused && this.camMode === 0;
     if (this.brush.visible) {
       const r = this.brushRadius(!!held?.mat);
       this.brush.scale.setScalar(r);
@@ -775,6 +790,7 @@ export class Game {
     }
     g.position.set(x, y, z);
     g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tv.set(x, y, z).normalize());
+    caster(g);
     this.torchGroup.add(g);
     this.torches.push({ x, y, z, obj: g });
   }
@@ -1020,7 +1036,9 @@ export class Game {
       ${tog('freeze', 'Congelar la hora')}
       <div class="set"><span>Hora del día<small id="mvHour"></small></span><input type="range" id="mHour" min="0" max="24" step="0.25"/></div>
       ${tog('mobs', 'Criaturas', 'Aparición de animales y sombras')}
-      <div class="chips"><button id="mKill">☠ Eliminar criaturas</button><button id="mSpawnW">🐑 Generar lanudo</button><button id="mSpawnS">👤 Generar sombra</button></div>
+      <div class="chips"><button id="mKill">☠ Eliminar criaturas</button></div>
+      <div class="hint">Generar criatura cerca de ti:</div>
+      <div class="chips">${MOBS.map((d, i) => `<button data-mob="${i}">${d.kind === 'hostile' ? '👹' : d.kind === 'neutral' ? '🐺' : '🐾'} ${d.name}</button>`).join('')}</div>
       <div class="modsec">Teletransporte</div>
       <div class="chips"><button id="mOrbit">🛰 Órbita</button><button id="mSpawn">🏠 Punto de inicio</button><button id="mAnti">🌍 Antípoda</button><button id="mNorth">🧭 Polo norte</button><button id="mSouth">🧭 Polo sur</button></div>
       <div class="chips" style="margin-top:6px">${biomeChips.map(([n], i) => `<button data-b="${i}">${n}</button>`).join('')}</div>
@@ -1066,8 +1084,11 @@ export class Game {
     $('mHill').addEventListener('click', () => { const c = atTarget(); big(9, true, M.GRASS, c.addScaledVector(c.clone().normalize(), -4)); hide('mod'); this.paused = false; });
     $('mPillar').addEventListener('click', () => { const c = atTarget(); const up = c.clone().normalize(); for (let i = 0; i < 12; i++) big(1.6, true, M.STONE, c.clone().addScaledVector(up, i * 1.5)); hide('mod'); this.paused = false; });
     $('mKill').addEventListener('click', () => { this.mobs.clear(); toast('Criaturas eliminadas'); });
-    $('mSpawnW').addEventListener('click', () => { const s = this.mobs.findSpot(this.player.pos, 4, 8); if (s) this.mobs.spawn(MobType.WOOLY, s); });
-    $('mSpawnS').addEventListener('click', () => { const s = this.mobs.findSpot(this.player.pos, 6, 10); if (s) this.mobs.spawn(MobType.SHADE, s); });
+    body.querySelectorAll<HTMLElement>('button[data-mob]').forEach(b => b.addEventListener('click', () => {
+      const t = +b.dataset.mob! as MobType;
+      const s = this.mobs.findSpot(this.player.pos, 3, 7, t === MobType.FISH);
+      if (s) { this.mobs.spawn(t, s.pos); toast(MOBS[t].name); } else toast(t === MobType.FISH ? 'Acércate al mar' : 'No hay sitio aquí');
+    }));
     $('mFull').addEventListener('click', () => { for (const id of ITEMS.keys()) if (item(id)!.mat) this.inv.add(id, 99); toast('Mochila llena'); });
     $('mDia').addEventListener('click', () => { for (const id of [I.DPICK, I.DAXE, I.DSHOVEL, I.DSWORD]) this.inv.add(id, 1); toast('Kit de diamante'); });
     show('mod');

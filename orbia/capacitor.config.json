@@ -1,0 +1,10 @@
+{
+  "appId": "com.orbia.game",
+  "appName": "Orbia",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#05070d",
+    "webContentsDebuggingEnabled": false
+  }
+}

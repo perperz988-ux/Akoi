@@ -19,18 +19,40 @@ export const U = {
   uHole: { value: 0 },
   uWind: { value: 1 },
   uGrassFar: { value: 42 },
+  uShadow: { value: null as THREE.Texture | null },
+  uShadowM: { value: new THREE.Matrix4() },
+  uShadowOn: { value: 0 },
+  uShadowTexel: { value: 1 / 1024 },
 };
 
 const LIGHT_FN = /* glsl */`
 uniform vec3 uSun; uniform vec3 uCam; uniform vec3 uFog; uniform float uFogD; uniform float uNV; uniform float uTime;
 uniform vec4 uL[8]; uniform int uLN;
+uniform sampler2D uShadow; uniform mat4 uShadowM; uniform float uShadowOn; uniform float uShadowTexel;
+float shadowAt(vec3 W, vec3 N){
+  if (uShadowOn < 0.5) return 1.0;
+  vec4 sc = uShadowM * vec4(W + N * 0.12, 1.0);
+  vec3 p = sc.xyz / sc.w;
+  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
+  float bias = 0.0012;
+  float s = 0.0;
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
+    float d = texture2D(uShadow, p.xy + vec2(float(i), float(j)) * uShadowTexel).r;
+    s += (p.z - bias > d) ? 0.0 : 1.0;
+  }
+  s /= 9.0;
+  // fade out at the edge of the shadow box
+  vec2 e = abs(p.xy - 0.5) * 2.0;
+  float edge = smoothstep(0.82, 1.0, max(e.x, e.y));
+  return mix(s, 1.0, edge);
+}
 vec3 shade(vec3 base, vec3 N, vec3 W, float sky){
   vec3 up = normalize(W);
   float su = dot(up, uSun);
   float day = smoothstep(-0.2, 0.25, su);
   float sunVis = smoothstep(-0.06, 0.08, su);
   vec3 sunCol = mix(vec3(1.0, 0.5, 0.25), vec3(1.0, 0.96, 0.88), smoothstep(0.0, 0.4, su));
-  float diff = max(dot(N, uSun), 0.0) * sunVis;
+  float diff = max(dot(N, uSun), 0.0) * sunVis * shadowAt(W, N);
   float hemi = 0.5 + 0.5 * dot(N, up);
   vec3 amb = mix(vec3(0.065, 0.08, 0.13), vec3(0.36, 0.42, 0.52), day) * (0.55 + 0.45 * hemi);
   amb += mix(vec3(0.0), vec3(0.12, 0.09, 0.05), day) * (1.0 - hemi); // bounce light from ground
