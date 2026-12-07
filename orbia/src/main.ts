@@ -31,11 +31,19 @@ function renderWorlds() {
     launch(w, saved);
   }));
   $('wlist').querySelectorAll<HTMLElement>('[data-del]').forEach(b => b.addEventListener('click', () => {
-    if (!confirm('¿Borrar este mundo para siempre?')) return;
+    if (!armed(b, '¿Seguro?')) return;
     localStorage.setItem('orbia.index', JSON.stringify(worlds().filter(x => x.id !== b.dataset.del)));
     localStorage.removeItem('orbia.w.' + b.dataset.del);
     renderWorlds();
   }));
+}
+
+/** Two-tap confirmation (dialogs are not available everywhere): first tap arms the button. */
+function armed(el: HTMLElement, label: string): boolean {
+  if (el.dataset.armed) return true;
+  el.dataset.armed = '1'; const old = el.textContent; el.textContent = label;
+  setTimeout(() => { delete el.dataset.armed; el.textContent = old; }, 2500);
+  return false;
 }
 
 function esc(s: string) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!)); }
@@ -94,7 +102,7 @@ async function openCharacter() {
       const del = (e.target as HTMLElement).dataset.del;
       if (del) {
         e.stopPropagation();
-        if (!confirm('¿Borrar esta skin?')) return;
+        if (!armed(e.target as HTMLElement, '?')) return;
         saveSkinLibrary(skinLibrary().filter(s => s.id !== del));
         if (selectedSkinId() === del) localStorage.setItem('orbia.skinId', 'default');
       } else localStorage.setItem('orbia.skinId', el.dataset.id!);
