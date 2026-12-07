@@ -1286,7 +1286,7 @@ export class Game {
     if (p.length() < CORE_R + 2) { toast('Has llegado al núcleo de basalto'); return; }
     // small brushes dig a clean pit with straight earth walls and the turf left at the rim; big creative brushes stay round
     const op: Op = { x: p.x, y: p.y, z: p.z, r, add: false, mat: 0 };
-    if (r <= 1.6) { op.r = Math.max(1.0, r); op.pit = 1.0; }
+    if (r <= 1.6) { op.r = Math.min(0.7, r * 0.7); op.pit = 0.8; }
     const touched = this.world.sculpt(op);
     if (net.active) net.send({ t: 'op', op });
     for (const c of touched) this.remesh(c);

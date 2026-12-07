@@ -245,7 +245,8 @@ class LiveCity {
   private phase = 0;
   private disposables: { dispose(): void }[] = [];
 
-  constructor(public c: City, private T: Terrain) {
+  /** lite: a far-away look only (shell buildings, floor, parks), no doors, traffic or people. */
+  constructor(public c: City, private T: Terrain, private lite = false) {
     this.dir = c.dir.clone().normalize();
     const t = tangents(this.dir, c.fwd); this.right = t.right; this.fwd = t.fwd;
     this.half = cityHalf(c); this.core = cityCore(c); this.edge = cityEdge(c);
@@ -258,6 +259,7 @@ class LiveCity {
     const r = cityRand(c.seed);
     this.buildDeck(r);
     this.buildBlocks(r);
+    if (lite) return;
     this.buildStreetFurniture();
     this.spawnCars(r);
     this.spawnPeople(r);
@@ -292,7 +294,7 @@ class LiveCity {
 
   // ---------------------------------------------------------------- city floor
   private buildDeck(r: () => number) {
-    const E = this.edge, step = 2, n = Math.ceil((2 * E) / step);
+    const E = this.edge, step = this.lite ? 6 : 2, n = Math.ceil((2 * E) / step);
     const pos: number[] = [], col: number[] = [], al: number[] = [], idx: number[] = [];
     const desert = this.T.surface(this.dir.x, this.dir.y, this.dir.z).biome === Biome.DESERT;
     const parks = this.parks;
@@ -405,6 +407,7 @@ class LiveCity {
     wall(DOOR_W, -hd, hw, -hd, 0, h, 0, -1, style, hw + DOOR_W);
     wall(-DOOR_W, -hd, DOOR_W, -hd, DOOR_H, h, 0, -1, style, hw - DOOR_W);
     flat(-hw, -hd, hw, hd, h, 1, style);                // roof
+    if (this.lite) return;
     // lobby inside
     const LW = Math.min(5, hw - 0.5), LD = Math.min(8, 2 * hd - 1.5), t = 0.3, bf = -hd + t, bb = -hd + t + LD;
     flat(-LW, bf, LW, bb, 0.03, 1, 9);
@@ -761,6 +764,8 @@ class LiveCity {
 export class ModernCities {
   group = new THREE.Group();
   live = new Map<string, LiveCity>();
+  private far = new Map<string, LiveCity>();
+  private farBuilt = 0;
   constructor(private T: Terrain, public cities: City[]) { }
 
   /** Builds cities you get close to, removes far ones, and moves the traffic. */
@@ -770,6 +775,10 @@ export class ModernCities {
       const l = this.live.get(c.id);
       if (!l && d < 650) { const lc = new LiveCity(c, this.T); this.live.set(c.id, lc); this.group.add(lc.group); }
       else if (l && d > 850) { l.dispose(); this.live.delete(c.id); }
+      // far look: every city stays visible from anywhere, even from space (built a few per frame)
+      let f = this.far.get(c.id);
+      if (!f && (force || this.farBuilt++ % 2 === 0)) { f = new LiveCity(c, this.T, true); this.far.set(c.id, f); this.group.add(f.group); }
+      if (f) f.group.visible = !this.live.has(c.id);
     }
     for (const l of this.live.values()) if (force || l.c.dir.angleTo(player) * SEA_R < 420) l.update(dt, player);
   }
@@ -783,5 +792,5 @@ export class ModernCities {
     for (const l of this.live.values()) { const h = l.raycast(o, d, best ? best.t : max); if (h && (!best || h.t < best.t)) best = h; }
     return best;
   }
-  clear() { for (const l of this.live.values()) l.dispose(); this.live.clear(); }
+  clear() { for (const l of [...this.live.values(), ...this.far.values()]) l.dispose(); this.live.clear(); this.far.clear(); }
 }
