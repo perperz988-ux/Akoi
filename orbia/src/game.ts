@@ -3,7 +3,8 @@
 import * as THREE from 'three';
 import { World, Chunk, chunkKey } from './world';
 import { meshChunk } from './mesher';
-import { buildFlora, TREE_INFO, TREE_NAMES, TT } from './flora';
+import { buildFlora, TREE_INFO, TREE_NAMES, TT, setTreeBlockers } from './flora';
+import { City, planCities, buildCity, cityAreas, cityRadius } from './cities';
 import { SEA_R, CHUNK, DAY_LENGTH, ATMO_H, CORE_R } from './config';
 import { BIOME_NAMES, Biome, M, MATS } from './terrain';
 import { Player } from './player';
@@ -71,6 +72,9 @@ export class Game {
   private clouds!: THREE.Group;
   blocks = new Blocks();
   buildMode = 0;
+  cities: City[] = [];
+  private cityCheck = 0;
+  private inCity?: string;
   private ghostMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xfff2c0, transparent: true, opacity: 0.38, depthWrite: false }));
   private ghostKey = '';
   private atmo = atmosphereShell();
@@ -255,6 +259,11 @@ export class Game {
       if (meta.mode === 'creative') this.fillCreativeHotbar();
       else { const a: any[] = new Array(36).fill(null); a[8] = { id: I.PHONE, n: 1 }; this.inv.load(a); }
     }
+    progress(0.55, 'Fundando ciudades…');
+    await tick();
+    this.cities = planCities(this.world.terrain, meta.seed, this.spawn);
+    setTreeBlockers(cityAreas(this.cities));
+    this.buildNearCities();
     progress(0.6, 'Generando terreno cercano…');
     // synchronous initial load around the player
     this.streamChunks(true);
@@ -340,7 +349,7 @@ export class Game {
   }
 
   fillCreativeHotbar() {
-    const ids = [I.PLANK_BLOCK, I.WINDOW_BLOCK, I.DOOR_BLOCK, M.GRASS, M.DIRT, M.STONE, M.SAND, I.TORCH, I.PHONE];
+    const ids = [I.PLANK_BLOCK, I.WINDOW_BLOCK, I.DOOR_LEAF, I.DOOR_BLOCK, M.DIRT, M.STONE, M.SAND, I.TORCH, I.PHONE];
     this.inv.load(ids.map(id => ({ id, n: id === I.PHONE ? 1 : 99 })));
   }
 
@@ -536,9 +545,15 @@ export class Game {
       case 'torch': if (this.running) this.addTorch(+m.x, +m.y, +m.z); return;
       case 'blk': {
         if (!this.running || !m.s || !Array.isArray(m.c)) return;
-        const st = this.blocks.siteFrom(m.s); const [i, j, k, t, rot] = m.c.map((x: any) => x | 0);
-        if (m.a) this.blocks.add(st, i, j, k, t as BK, rot);
+        const st = this.blocks.siteFrom(m.s); const [i, j, k, t, rot, door] = m.c.map((x: any) => x | 0);
+        if (m.a) this.blocks.add(st, i, j, k, t as BK, rot, door);
         else { const c = this.blocks.get(st, i, j, k, rot); if (c) this.blocks.remove(c); }
+        return;
+      }
+      case 'door': {
+        if (!this.running || !m.s || !Array.isArray(m.c)) return;
+        const st = this.blocks.siteFrom(m.s); const [i, j, k, rot] = m.c.map((x: any) => x | 0);
+        const c = this.blocks.get(st, i, j, k, rot); if (c) this.blocks.toggleDoor(c, m.d === 2 ? 2 : 1);
         return;
       }
       case 'time': if (net.role === 'guest' && this.running) this.time = +m.time; return;
@@ -738,6 +753,11 @@ export class Game {
     this.updateTarget();
     this.interact(dt);
     this.updateGhost();
+    if ((this.cityCheck -= dt) < 0) {
+      this.cityCheck = 1; this.buildNearCities();
+      const cc = this.cityAt(this.player.pos);
+      if (cc?.id !== this.inCity) { this.inCity = cc?.id; if (cc) toast(`🏙 Bienvenido a ${cc.name}`); }
+    }
     if (!cr) this.survival(dt);
     const pr = this.player.pos.length();
     const underground = SEA_R + this.world.terrain.height(up.x, up.y, up.z) - pr > 5;
@@ -984,6 +1004,7 @@ export class Game {
       if (hd?.id === I.ROCKET) { this.launchRocket(); return; }
       if (hd?.food !== undefined) { this.eat(hd.id, hd.food, cr); return; }
       if (tg.kind === 'tree' && tg.tree.type === TT.BERRY) { this.chop(tg.tree, cr); return; }
+      if (tg.kind === 'block' && tg.cell!.door) { this.useDoor(tg.cell!); return; }
       if ((tg.kind === 'terrain' || tg.kind === 'block') && hd?.block) { this.placeBlock(hd.block as BK, cr); return; }
       if ((tg.kind === 'terrain' || tg.kind === 'block') && hd?.id === I.TORCH) {
         const p = tg.p.clone().addScaledVector(tg.n, 0.05);
@@ -1014,8 +1035,10 @@ export class Game {
   }
 
   /** Where the held panel would go: a wall, floor, diagonal or sloped panel, depending on the chosen position. */
-  private planBlock(t: BK): { st: Site; i: number; j: number; k: number; a: number; cells: [number, BK][]; err?: string } | null {
+  private planBlock(t: BK): { st: Site; i: number; j: number; k: number; a: number; cells: [number, BK][]; door: number; err?: string } | null {
     const tg = this.target, B = this.blocks, p = this.player;
+    const door = (t as number) === 5 ? 1 : 0; // "Puerta": a door frame with its door
+    if (door) t = BK.DOOR;
     if (tg.kind !== 'terrain' && tg.kind !== 'block') return null;
     const q = tg.p.clone().addScaledVector(tg.n, 0.05);
     let st = tg.kind === 'block' ? tg.cell!.s : B.siteNear(q);
@@ -1044,7 +1067,7 @@ export class Game {
       else j += t === BK.DOOR ? 2 : 1;
     }
     const cells = cellsAt(j);
-    const plan = { st, i, j, k, a, cells } as { st: Site; i: number; j: number; k: number; a: number; cells: [number, BK][]; err?: string };
+    const plan = { st, i, j, k, a, cells, door } as { st: Site; i: number; j: number; k: number; a: number; cells: [number, BK][]; door: number; err?: string };
     if (!free()) plan.err = 'Ahí ya hay una tabla';
     else if (!p.noclip && cells.some(([jj, tt]) => B.blocksBody(p.pos, 0.3, 1.8, st!, i, jj, k, tt, a))) plan.err = 'Demasiado cerca de ti';
     return plan;
@@ -1057,11 +1080,32 @@ export class Game {
     if (pl.err) { toast(pl.err); return; }
     if (!B.sites.includes(pl.st)) B.sites.push(pl.st);
     for (const [jj, tt] of pl.cells) {
-      B.add(pl.st, pl.i, jj, pl.k, tt, pl.a);
-      if (net.active) net.send({ t: 'blk', a: 1, s: B.siteData(pl.st), c: [pl.i, jj, pl.k, tt, pl.a] });
+      B.add(pl.st, pl.i, jj, pl.k, tt, pl.a, pl.door);
+      if (net.active) net.send({ t: 'blk', a: 1, s: B.siteData(pl.st), c: [pl.i, jj, pl.k, tt, pl.a, pl.door] });
     }
     this.sfx.place();
     if (!cr) this.inv.consumeHeld();
+  }
+
+  /** Builds the cities you are getting close to (once per world). */
+  private buildNearCities() {
+    const p = this.player.pos;
+    for (const c of this.cities) {
+      if (this.blocks.gen.has(c.id)) continue;
+      if (c.dir.angleTo(p) * SEA_R > 520) continue;
+      const lamps = buildCity(this.blocks, this.world.terrain, c);
+      this.blocks.gen.add(c.id);
+      for (const l of lamps) this.addTorch(l.x, l.y, l.z);
+    }
+  }
+  /** The city you are in, if any. */
+  cityAt(p: THREE.Vector3) { return this.cities.find(c => c.dir.angleTo(p) * SEA_R < cityRadius(c)); }
+
+  /** Opens or closes a door you tap. */
+  private useDoor(c: Cell) {
+    const d = this.blocks.toggleDoor(c);
+    this.sfx.place();
+    if (net.active) net.send({ t: 'door', s: this.blocks.siteData(c.s), c: [c.i, c.t === BK.DOOR_TOP ? c.j - 1 : c.j, c.k, c.rot], d });
   }
 
   /** Next panel position (R key or the ↻ button). */
@@ -1084,11 +1128,12 @@ export class Game {
   private updateGhost() {
     this.updateRotBtn();
     const d = item(this.inv.heldId());
-    const pl = d?.block && !this.paused && this.running ? this.planBlock(d.block as BK) : null;
+    const onDoor = this.target.kind === 'block' && !!this.target.cell?.door;
+    const pl = d?.block && !this.paused && this.running && !onDoor ? this.planBlock(d.block as BK) : null;
     const g = this.ghostMesh;
     if (!pl) { g.visible = false; this.ghostKey = ''; return; }
     const key = `${pl.st.id}|${pl.i},${pl.j},${pl.k},${pl.a},${d!.block}`;
-    if (key !== this.ghostKey) { this.ghostKey = key; g.geometry.dispose(); g.geometry = this.blocks.ghost(pl.st, pl.i, pl.k, pl.a, pl.cells); }
+    if (key !== this.ghostKey) { this.ghostKey = key; g.geometry.dispose(); g.geometry = this.blocks.ghost(pl.st, pl.i, pl.k, pl.a, pl.cells, pl.door); }
     (g.material as THREE.MeshBasicMaterial).color.set(pl.err ? 0xff5040 : 0xfff2c0);
     g.visible = true;
   }
@@ -1103,7 +1148,7 @@ export class Game {
     B.remove(c);
     this.debris(p, 0xb88a58, 14);
     this.sfx.chop();
-    if (!cr) this.give(t === BK.WINDOW ? I.WINDOW_BLOCK : t === BK.DOOR ? I.DOOR_BLOCK : I.PLANK_BLOCK, 1);
+    if (!cr) this.give(t === BK.WINDOW ? I.WINDOW_BLOCK : t === BK.DOOR ? (c.door ? I.DOOR_LEAF : I.DOOR_BLOCK) : I.PLANK_BLOCK, 1);
   }
 
   private digTerrain(p: THREE.Vector3, mat: M, cr: boolean) {

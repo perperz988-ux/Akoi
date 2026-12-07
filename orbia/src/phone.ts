@@ -89,7 +89,7 @@ const MAP_COL: Record<number, number> = {
 };
 const ZOOMS = [40, 100, 250, 600, 1400, 2250]; // view radius in metres (the planet's half circumference is ~2200 m)
 
-interface Pin { name: string; pos: THREE.Vector3; kind: 'home' | 'photo' | 'saved' | 'dest' | 'search'; photo?: string; }
+interface Pin { name: string; pos: THREE.Vector3; kind: 'home' | 'photo' | 'saved' | 'dest' | 'search' | 'city'; photo?: string; }
 interface SavedPin { name: string; p: number[]; }
 
 type App = 'home' | 'maps' | 'photos' | 'clock' | 'viewer' | 'chats' | 'thread' | 'calls' | 'countries' | 'found';
@@ -362,6 +362,7 @@ export class Phone {
   // ------------------------------------------------------------------ maps
   private pins(): Pin[] {
     const out: Pin[] = [{ name: 'Casa (punto de inicio)', pos: this.g.spawn.clone(), kind: 'home' }];
+    for (const c of this.g.cities ?? []) out.push({ name: 'Ciudad ' + c.name, pos: c.dir.clone().multiplyScalar(SEA_R + 2), kind: 'city' });
     for (const s of this.savedPins()) out.push({ name: s.name, pos: new THREE.Vector3().fromArray(s.p), kind: 'saved' });
     for (const p of this.photos) out.push({ name: 'Foto · ' + p.place, pos: new THREE.Vector3().fromArray(p.pos), kind: 'photo', photo: p.id });
     if (this.nav) out.push({ name: this.nav.name, pos: this.nav.pos, kind: 'dest' });
@@ -751,7 +752,7 @@ export class Phone {
       }
       g.stroke();
     }
-    const icon: Record<Pin['kind'], [string, string]> = { home: ['#34a853', '🏠'], photo: ['#f4b400', '📷'], saved: ['#a142f4', '⭐'], dest: ['#ea4335', '🏁'], search: ['#ea4335', ''] };
+    const icon: Record<Pin['kind'], [string, string]> = { home: ['#34a853', '🏠'], photo: ['#f4b400', '📷'], saved: ['#a142f4', '⭐'], dest: ['#ea4335', '🏁'], search: ['#ea4335', ''], city: ['#1a73e8', '🏙'] };
     const all = this.pins(); if (this.sel && this.sel.kind === 'search') all.push(this.sel);
     for (const pin of all) {
       const pt = this.project(pin.pos, W, H); if (!pt) continue;
@@ -831,7 +832,7 @@ export class Phone {
     const pins = this.pins().filter(p => p.kind !== 'dest');
     ls.innerHTML = `<div class="ml-h"><b>Buscar</b><button id="mlX">✕</button></div>
       <div class="ml-sec">Tus lugares</div>
-      ${pins.map((p, i) => `<button data-p="${i}">${p.kind === 'home' ? '🏠' : p.kind === 'photo' ? '📷' : '⭐'} ${p.name}<small>${this.fmtDist(this.dist(this.g.player.pos, p.pos))}</small></button>`).join('')}
+      ${pins.map((p, i) => `<button data-p="${i}">${p.kind === 'home' ? '🏠' : p.kind === 'photo' ? '📷' : p.kind === 'city' ? '🏙' : '⭐'} ${p.name}<small>${this.fmtDist(this.dist(this.g.player.pos, p.pos))}</small></button>`).join('')}
       <div class="ml-sec">Biomas más cercanos</div>
       ${biomes.map(([n], i) => `<button data-b="${i}">${n}</button>`).join('')}
       <div class="ml-sec">Lugares del planeta</div>

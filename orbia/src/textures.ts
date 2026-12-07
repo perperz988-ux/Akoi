@@ -209,7 +209,7 @@ export function itemIcon(id: number): string {
         g.fillStyle = '#555'; g.fillRect(21, 41, 6, 1.5);
         break;
       }
-      case 'planks': case 'window': case 'doorframe': {
+      case 'planks': case 'window': case 'doorframe': case 'door': {
         // a little panel of vertical honey boards with grooves
         for (let b = 0; b < 6; b++) {
           const x = 4 + b * (40 / 6);
@@ -226,6 +226,11 @@ export function itemIcon(id: number): string {
           g.fillStyle = '#2c3644'; g.fillRect(14.5, 15.5, 19, 17);
           g.fillStyle = '#6a4428'; g.fillRect(23, 15.5, 2, 17); g.fillRect(14.5, 23, 19, 2);
           g.fillStyle = 'rgba(255,255,255,.55)'; g.fillRect(16, 17, 4, 4);
+        } else if (d.icon === 'door') {
+          g.fillStyle = '#6a4428'; g.fillRect(11, 9, 3, 35); g.fillRect(34, 9, 3, 35); g.fillRect(11, 9, 26, 3);
+          g.fillStyle = '#8a5a32'; g.fillRect(14, 12, 20, 32);
+          g.strokeStyle = 'rgba(50,28,12,.7)'; g.lineWidth = 1; for (let x = 19; x < 34; x += 5) { g.beginPath(); g.moveTo(x, 12); g.lineTo(x, 44); g.stroke(); }
+          g.fillStyle = '#f0c24a'; g.beginPath(); g.arc(30, 29, 1.8, 0, 7); g.fill();
         } else if (d.icon === 'doorframe') {
           g.fillStyle = '#1d2430'; g.fillRect(14, 12, 20, 32);
           g.fillStyle = '#6a4428'; g.fillRect(11, 9, 3, 35); g.fillRect(34, 9, 3, 35); g.fillRect(11, 9, 26, 3);

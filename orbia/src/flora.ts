@@ -44,6 +44,11 @@ export interface FloraData {
 }
 
 /** Builds vegetation for a chunk from mesher ground candidates. */
+/** Areas without trees (cities): centre and radius in world space. */
+export let treeBlockers: { x: number; y: number; z: number; r: number }[] = [];
+export function setTreeBlockers(b: typeof treeBlockers) { treeBlockers = b; }
+const blocked = (x: number, y: number, z: number) => treeBlockers.some(b => (x - b.x) ** 2 + (y - b.y) ** 2 + (z - b.z) ** 2 < b.r * b.r);
+
 export function buildFlora(ground: number[], seed: number, removed: Set<number>, grassOn: boolean): FloraData {
   const F: FloraData = { pos: [], nor: [], col: [], sway: [], idx: [], gpos: [], guv: [], gcol: [], gsway: [], gidx: [], trees: [] };
   for (let g = 0; g < ground.length; g += 9) {
@@ -59,7 +64,7 @@ export function buildFlora(ground: number[], seed: number, removed: Set<number>,
       if (hsh < acc) {
         if (s.type === TT.PALM && biome === Biome.BEACH && temp < 0.55) break;
         const id = (qx * 73856093) ^ (qy * 19349663) ^ (qz * 83492791);
-        if (removed.has(id)) break;
+        if (removed.has(id) || blocked(px, py, pz)) break;
         const scale = 0.75 + hash3(qx, qy, qz, seed + 9) * 0.6;
         const tr: Tree = { id, x: px - ux * 0.25, y: py - uy * 0.25, z: pz - uz * 0.25, type: s.type, scale, ux, uy, uz, hp: TREE_INFO[s.type].hp };
         F.trees.push(tr);

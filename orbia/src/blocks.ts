@@ -6,20 +6,32 @@
 // Three kinds: solid planks (no gaps), planks with an open wooden window and a door frame two panels tall.
 import * as THREE from 'three';
 import { blockMaterial } from './render';
+import { caster } from './shadows';
 
 export const enum BK { PLANKS = 1, WINDOW = 2, DOOR = 3, DOOR_TOP = 4 }
 export const BLOCK_NAMES: Record<number, string> = { 1: 'Pared de tablas', 2: 'Pared con ventana', 3: 'Marco de puerta', 4: 'Marco de puerta' };
 
-export interface Site { id: string; o: THREE.Vector3; r: THREE.Vector3; u: THREE.Vector3; f: THREE.Vector3; }
-/** rot is the panel's position (see ORI). */
-export interface Cell { s: Site; i: number; j: number; k: number; t: BK; rot: number; fr?: Frame; }
+export interface Site { id: string; o: THREE.Vector3; r: THREE.Vector3; u: THREE.Vector3; f: THREE.Vector3; rad?: number; }
+/** rot is the panel's position (see ORI); door: 0 none, 1 closed door leaf, 2 open. */
+export interface Cell { s: Site; i: number; j: number; k: number; t: BK; rot: number; door?: number; fr?: Frame; }
 export interface BlockHit { t: number; p: THREE.Vector3; n: THREE.Vector3; cell: Cell; }
 interface Frame { o: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; z: THREE.Vector3; sx: number; sy: number; }
 
 type Box = [number, number, number, number, number, number]; // x0 y0 z0 x1 y1 z1
 const T = 0.05, TT = 0.075, FRAME = 0.12, R2 = Math.SQRT2, H = Math.SQRT1_2;
 /** Parts of each panel in panel space: x across (0..1), y up (0..1), z through the thickness (centred on 0). */
-function parts(t: BK): { wood: Box[]; trim: Box[] } {
+function parts(t: BK, door = 0): { wood: Box[]; trim: Box[]; leaf?: Box[] } {
+  const p = baseParts(t);
+  if (door && (t === BK.DOOR || t === BK.DOOR_TOP)) {
+    const top = t === BK.DOOR ? 1 : 0.81, L = 1 - 2 * FRAME;
+    p.leaf = door === 1
+      ? [[FRAME + 0.01, 0, -0.03, 1 - FRAME - 0.01, top, 0.03]]
+      : [[FRAME, 0, 0.03, FRAME + 0.06, top, 0.03 + L]]; // swung open on its hinge
+    if (door === 1 && t === BK.DOOR) p.trim = [...p.trim, [0.7, 0.9, -0.08, 0.76, 0.98, 0.08]]; // handle
+  }
+  return p;
+}
+function baseParts(t: BK): { wood: Box[]; trim: Box[]; leaf?: Box[] } {
   switch (t) {
     case BK.WINDOW: {
       const x0 = 0.2, x1 = 0.8, y0 = 0.28, y1 = 0.82;
@@ -45,7 +57,10 @@ function parts(t: BK): { wood: Box[]; trim: Box[] } {
   }
 }
 /** Collision boxes: the wood (the door frame lets you walk through; its lintel is above your head). */
-function solids(t: BK): Box[] { return t === BK.DOOR_TOP ? parts(t).wood.slice(0, 2) : parts(t).wood; }
+function solids(c: Cell): Box[] {
+  const p = parts(c.t, c.door);
+  return [...(c.t === BK.DOOR_TOP ? p.wood.slice(0, 2) : p.wood), ...(p.leaf ?? [])];
+}
 
 /** Panel positions, in cell space (cell spans 0..1 on each axis): origin, axes, and stretch of x / y. */
 type V = [number, number, number];
@@ -69,16 +84,21 @@ export class Blocks {
   sites: Site[] = [];
   cells = new Map<string, Cell>();
   group = new THREE.Group();
-  private wood: THREE.Mesh; private trim: THREE.Mesh;
+  private meshes = new Map<string, { wood: THREE.Mesh; trim: THREE.Mesh; leaf: THREE.Mesh }>();
+  private dirtySites = new Set<string>();
   private dirty = true;
+  /** Cities already built in this world (so they are not built twice). */
+  gen = new Set<string>();
   onChange: () => void = () => { };
 
-  constructor() {
-    const mk = (m: THREE.Material) => { const x = new THREE.Mesh(new THREE.BufferGeometry(), m); x.frustumCulled = false; this.group.add(x); return x; };
-    this.wood = mk(blockMaterial(false)); this.trim = mk(blockMaterial(true));
-  }
+  private mats = [blockMaterial(false), blockMaterial(true)];
 
-  clear() { this.sites = []; this.cells.clear(); this.dirty = true; }
+  clear() {
+    this.sites = []; this.cells.clear(); this.gen.clear(); this.dirty = true;
+    for (const m of this.meshes.values()) for (const x of [m.wood, m.trim, m.leaf]) { this.group.remove(x); x.geometry.dispose(); }
+    this.meshes.clear(); this.dirtySites.clear();
+  }
+  private touch(s: Site) { this.dirtySites.add(s.id); this.dirty = true; }
 
   newSite(at: THREE.Vector3, facing: THREE.Vector3, id?: string): Site { const s = this.makeSite(at, facing, id); this.sites.push(s); return s; }
   /** A grid that is not part of the world yet (used to preview the first panel of a build). */
@@ -117,18 +137,28 @@ export class Blocks {
   center(c: Cell, out: THREE.Vector3) { const F = this.fr(c); return out.copy(F.o).addScaledVector(F.x, F.sx / 2).addScaledVector(F.y, F.sy / 2); }
   private fr(c: Cell) { return c.fr ??= this.frame(c.s, c.i, c.j, c.k, c.rot); }
 
-  add(s: Site, i: number, j: number, k: number, t: BK, rot = 0): boolean {
+  add(s: Site, i: number, j: number, k: number, t: BK, rot = 0, door = 0): boolean {
     if (!(rot >= 0 && rot < ORI.length)) rot = 0;
     const kk = key(s, i, j, k, rot); if (this.cells.has(kk)) return false;
-    this.cells.set(kk, { s, i, j, k, t, rot }); this.dirty = true; return true;
+    this.cells.set(kk, { s, i, j, k, t, rot, door: t === BK.DOOR || t === BK.DOOR_TOP ? door : 0 }); this.touch(s);
+    // how far the site reaches from its origin (to skip far sites quickly)
+    s.rad = Math.max(s.rad ?? 0, Math.hypot(i, j, k) + 2);
+    return true;
   }
   remove(c: Cell) {
     this.cells.delete(key(c.s, c.i, c.j, c.k, c.rot));
     // a door frame is two panels
     if (c.t === BK.DOOR) { const up = this.get(c.s, c.i, c.j + 1, c.k, c.rot); if (up?.t === BK.DOOR_TOP) this.cells.delete(key(c.s, c.i, c.j + 1, c.k, c.rot)); }
     if (c.t === BK.DOOR_TOP) { const dn = this.get(c.s, c.i, c.j - 1, c.k, c.rot); if (dn?.t === BK.DOOR) this.cells.delete(key(c.s, c.i, c.j - 1, c.k, c.rot)); }
-    for (const s of [...this.sites]) if (![...this.cells.values()].some(x => x.s === s)) this.sites = this.sites.filter(x => x !== s);
-    this.dirty = true;
+    this.touch(c.s);
+    if (![...this.cells.values()].some(x => x.s === c.s)) this.sites = this.sites.filter(x => x !== c.s);
+  }
+  /** Opens or closes a door (both of its panels). Returns the new state. */
+  toggleDoor(c: Cell, state?: number): number {
+    const nd = state ?? (c.door === 1 ? 2 : 1);
+    const j0 = c.t === BK.DOOR_TOP ? c.j - 1 : c.j;
+    for (const j of [j0, j0 + 1]) { const x = this.get(c.s, c.i, j, c.k, c.rot); if (x && x.door) x.door = nd; }
+    this.touch(c.s); return nd;
   }
 
   // ------------------------------------------------------------------ meshing
@@ -162,14 +192,27 @@ export class Blocks {
   }
 
   private rebuild() {
-    const W: number[][] = [[], [], []], Tr: number[][] = [[], [], []]; // pos, normal, uv
-    for (const c of this.cells.values()) {
-      const pr = parts(c.t), F = this.fr(c);
-      for (const b of pr.wood) this.emit(W, c.s, F, b);
-      for (const b of pr.trim) this.emit(Tr, c.s, F, b);
+    const by = new Map<string, Cell[]>();
+    for (const c of this.cells.values()) if (this.dirtySites.has(c.s.id)) { let l = by.get(c.s.id); if (!l) by.set(c.s.id, (l = [])); l.push(c); }
+    for (const id of this.dirtySites) {
+      let m = this.meshes.get(id);
+      const list = by.get(id);
+      if (!list) { if (m) { for (const x of [m.wood, m.trim, m.leaf]) { this.group.remove(x); x.geometry.dispose(); } this.meshes.delete(id); } continue; }
+      if (!m) {
+        const mk = (mat: THREE.Material) => { const x = new THREE.Mesh(new THREE.BufferGeometry(), mat); x.frustumCulled = false; caster(x); this.group.add(x); return x; };
+        m = { wood: mk(this.mats[0]), trim: mk(this.mats[1]), leaf: mk(this.mats[1]) };
+        this.meshes.set(id, m);
+      }
+      const W: number[][] = [[], [], []], Tr: number[][] = [[], [], []], Lf: number[][] = [[], [], []]; // pos, normal, uv
+      for (const c of list) {
+        const pr = parts(c.t, c.door), F = this.fr(c);
+        for (const b of pr.wood) this.emit(W, c.s, F, b);
+        for (const b of pr.trim) this.emit(Tr, c.s, F, b);
+        for (const b of pr.leaf ?? []) this.emit(Lf, c.s, F, b);
+      }
+      for (const [x, a] of [[m.wood, W], [m.trim, Tr], [m.leaf, Lf]] as [THREE.Mesh, number[][]][]) { x.geometry.dispose(); x.geometry = Blocks.geom(a); }
     }
-    const set = (m: THREE.Mesh, a: number[][]) => { m.geometry.dispose(); m.geometry = Blocks.geom(a); };
-    set(this.wood, W); set(this.trim, Tr);
+    this.dirtySites.clear();
   }
   private static geom(a: number[][]) {
     const g = new THREE.BufferGeometry();
@@ -180,19 +223,21 @@ export class Blocks {
     return g;
   }
   /** Geometry of a panel that is not placed yet (for the placement preview). */
-  ghost(s: Site, i: number, k: number, a: number, cells: [number, BK][]): THREE.BufferGeometry {
+  ghost(s: Site, i: number, k: number, a: number, cells: [number, BK][], door = 0): THREE.BufferGeometry {
     const out: number[][] = [[], [], []];
     for (const [j, t] of cells) {
-      const F = this.frame(s, i, j, k, a), pr = parts(t);
-      for (const b of [...pr.wood, ...pr.trim]) this.emit(out, s, F, b);
+      const F = this.frame(s, i, j, k, a), pr = parts(t, door);
+      for (const b of [...pr.wood, ...pr.trim, ...(pr.leaf ?? [])]) this.emit(out, s, F, b);
     }
     return Blocks.geom(out);
   }
 
   // ------------------------------------------------------------------ picking & collision
   private near(p: THREE.Vector3, r: number): Cell[] {
-    const out: Cell[] = [];
-    for (const c of this.cells.values()) if (this.center(c, v2).distanceToSquared(p) < r * r) out.push(c);
+    const out: Cell[] = [], near = new Set<Site>();
+    for (const s of this.sites) if (s.o.distanceTo(p) < r + (s.rad ?? 60)) near.add(s);
+    if (!near.size) return out;
+    for (const c of this.cells.values()) if (near.has(c.s) && this.center(c, v2).distanceToSquared(p) < r * r) out.push(c);
     return out;
   }
   private static scaled(b: Box, F: Frame): Box { return [b[0] * F.sx, b[1] * F.sy, b[2], b[3] * F.sx, b[4] * F.sy, b[5]]; }
@@ -205,7 +250,8 @@ export class Blocks {
       const F = this.fr(c);
       const lo = v1.copy(o).sub(F.o);
       const O = [lo.dot(F.x), lo.dot(F.y), lo.dot(F.z)], D = [d.dot(F.x), d.dot(F.y), d.dot(F.z)];
-      for (const b0 of [...parts(c.t).wood, ...parts(c.t).trim]) {
+      const pr = parts(c.t, c.door);
+      for (const b0 of [...pr.wood, ...pr.trim, ...(pr.leaf ?? [])]) {
         const b = Blocks.scaled(b0, F);
         let t0 = 0, t1 = best ? best.t : max, ax = -1, sgn = 0, ok = true;
         for (let a = 0; a < 3 && ok; a++) {
@@ -265,7 +311,7 @@ export class Blocks {
   /** Would a body (feet at p) overlap the solid parts of a panel that is not placed yet? */
   blocksBody(p: THREE.Vector3, rad: number, h: number, s: Site, i: number, j: number, k: number, t: BK, rot: number): boolean {
     let hit = false;
-    this.pushOut(this.frame(s, i, j, k, rot), solids(t), p, p.clone().normalize(), rad * 0.9, h, (_n, d) => { if (d > 0.02) hit = true; });
+    this.pushOut(this.frame(s, i, j, k, rot), solids({ s, i, j, k, t, rot }), p, p.clone().normalize(), rad * 0.9, h, (_n, d) => { if (d > 0.02) hit = true; });
     return hit;
   }
 
@@ -276,7 +322,7 @@ export class Blocks {
     const cells = this.near(pos, 4);
     for (let pass = 0; pass < 2; pass++) for (const c of cells) {
       const F = this.fr(c);
-      this.pushOut(F, solids(c.t), pos, up, rad, height, (n, depth, h, b) => {
+      this.pushOut(F, solids(c), pos, up, rad, height, (n, depth, h, b) => {
         const nu = n.dot(up);
         // a low edge under the feet (start of a ramp, a floor panel): step up onto it
         if (h === rad && nu <= 0.6) {
@@ -307,14 +353,16 @@ export class Blocks {
     const used = new Set([...this.cells.values()].map(c => c.s));
     return {
       sites: [...used].map(s => ({ id: s.id, o: s.o.toArray().map(x => +x.toFixed(4)), f: s.f.toArray().map(x => +x.toFixed(6)) })),
-      cells: [...this.cells.values()].map(c => [c.s.id, c.i, c.j, c.k, c.t, c.rot]),
+      cells: [...this.cells.values()].map(c => c.door ? [c.s.id, c.i, c.j, c.k, c.t, c.rot, c.door] : [c.s.id, c.i, c.j, c.k, c.t, c.rot]),
+      gen: [...this.gen],
     };
   }
   load(d: any) {
     this.clear();
     if (!d || !Array.isArray(d.sites)) return;
     for (const s of d.sites) this.siteFrom(s);
-    for (const c of d.cells ?? []) { const s = this.site(String(c[0])); if (s) this.add(s, c[1] | 0, c[2] | 0, c[3] | 0, (c[4] | 0) as BK, c[5] | 0); }
+    for (const c of d.cells ?? []) { const s = this.site(String(c[0])); if (s) this.add(s, c[1] | 0, c[2] | 0, c[3] | 0, (c[4] | 0) as BK, c[5] | 0, c[6] | 0); }
+    for (const g of d.gen ?? []) this.gen.add(String(g));
   }
   siteFrom(s: any): Site {
     const ex = this.site(String(s.id)); if (ex) return ex;

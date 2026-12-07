@@ -246,7 +246,7 @@ game.onWorldOffer = (m: Msg) => {
   hide('join');
   const w: WorldMeta = { id: 'net-' + Date.now().toString(36), name: String(m.meta?.name ?? 'Planeta'), seed: +m.meta?.seed || 1, mode: m.meta?.mode === 'creative' ? 'creative' : 'survival', created: Date.now(), played: Date.now(), remote: true };
   const pos = Array.isArray(m.spawn) ? [m.spawn[0] + 3, m.spawn[1], m.spawn[2] + 3] : m.home;
-  const saved = { ops: m.ops, spawn: m.home, pos, time: m.time, countries: m.countries, inv: w.mode === 'creative' ? [150, 151, 152, 8, 1, 2, 3, 135, 140].map(id => ({ id, n: id === 140 ? 1 : 99 })) : [null, null, null, null, null, null, null, null, { id: 140, n: 1 }], torches: m.torches, blocks: m.blocks, mobs: [] };
+  const saved = { ops: m.ops, spawn: m.home, pos, time: m.time, countries: m.countries, inv: w.mode === 'creative' ? [150, 151, 153, 152, 1, 2, 3, 135, 140].map(id => ({ id, n: id === 140 ? 1 : 99 })) : [null, null, null, null, null, null, null, null, { id: 140, n: 1 }], torches: m.torches, blocks: m.blocks, mobs: [] };
   launch(w, saved);
 };
 game.onKicked = (why: string) => {
