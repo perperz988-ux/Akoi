@@ -1,0 +1,347 @@
+// Materials & celestial scenery: terrain/flora/grass shaders, ocean, far-LOD planet, sky with atmosphere,
+// stars, sun, moon, clouds and the atmospheric rim seen from orbit.
+import * as THREE from 'three';
+import { SEA_R, ATMO_H, CLOUD_R } from './config';
+import { Terrain, groundColor, hexTo } from './terrain';
+import { cloudTexture, detailTexture, grassTexture, moonTexture } from './textures';
+import { gridFace } from './sphere';
+
+export const U = {
+  uSun: { value: new THREE.Vector3(1, 0, 0) },
+  uCam: { value: new THREE.Vector3() },
+  uFog: { value: new THREE.Color(0.6, 0.7, 0.85) },
+  uFogD: { value: 0.006 },
+  uNV: { value: 0 },
+  uTime: { value: 0 },
+  uDet: { value: null as THREE.Texture | null },
+  uL: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) },
+  uLN: { value: 0 },
+  uHole: { value: 0 },
+  uWind: { value: 1 },
+  uGrassFar: { value: 42 },
+};
+
+const LIGHT_FN = /* glsl */`
+uniform vec3 uSun; uniform vec3 uCam; uniform vec3 uFog; uniform float uFogD; uniform float uNV; uniform float uTime;
+uniform vec4 uL[8]; uniform int uLN;
+vec3 shade(vec3 base, vec3 N, vec3 W, float sky){
+  vec3 up = normalize(W);
+  float su = dot(up, uSun);
+  float day = smoothstep(-0.2, 0.25, su);
+  float sunVis = smoothstep(-0.06, 0.08, su);
+  vec3 sunCol = mix(vec3(1.0, 0.5, 0.25), vec3(1.0, 0.96, 0.88), smoothstep(0.0, 0.4, su));
+  float diff = max(dot(N, uSun), 0.0) * sunVis;
+  float hemi = 0.5 + 0.5 * dot(N, up);
+  vec3 amb = mix(vec3(0.065, 0.08, 0.13), vec3(0.36, 0.42, 0.52), day) * (0.55 + 0.45 * hemi);
+  amb += mix(vec3(0.0), vec3(0.12, 0.09, 0.05), day) * (1.0 - hemi); // bounce light from ground
+  vec3 L = (sunCol * diff * 1.05 + amb) * sky + vec3(0.012);
+  for (int i = 0; i < 8; i++) {
+    if (i >= uLN) break;
+    vec3 d = uL[i].xyz - W; float dist = length(d);
+    float a = max(0.0, 1.0 - dist / uL[i].w);
+    L += vec3(1.0, 0.68, 0.36) * a * a * (0.35 + 0.65 * max(dot(N, d / max(dist, 0.001)), 0.0)) * 1.4;
+  }
+  L = max(L, vec3(uNV));
+  return base * L;
+}
+vec3 fog(vec3 c, vec3 W){
+  float d = length(W - uCam);
+  float f = 1.0 - exp(-d * d * uFogD * uFogD);
+  return mix(c, uFog, clamp(f, 0.0, 1.0));
+}
+`;
+
+export function terrainMaterial(lod = false): THREE.ShaderMaterial {
+  if (!U.uDet.value) U.uDet.value = detailTexture();
+  return new THREE.ShaderMaterial({
+    uniforms: U as any,
+    vertexShader: /* glsl */`
+      attribute vec3 color; attribute float sky;
+      varying vec3 vCol; varying vec3 vN; varying vec3 vW; varying float vSky;
+      void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normal; vCol = color; vSky = sky;
+        gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */`
+      uniform sampler2D uDet; uniform float uHole;
+      varying vec3 vCol; varying vec3 vN; varying vec3 vW; varying float vSky;
+      ${LIGHT_FN}
+      void main(){
+        ${lod ? 'if (uHole > 0.0 && length(vW - uCam) < uHole) discard;' : ''}
+        vec3 N = normalize(vN);
+        vec3 bw = pow(abs(N), vec3(4.0)); bw /= (bw.x + bw.y + bw.z);
+        float s1 = 0.42, s2 = 0.06;
+        vec4 d1 = texture2D(uDet, vW.yz * s1) * bw.x + texture2D(uDet, vW.zx * s1) * bw.y + texture2D(uDet, vW.xy * s1) * bw.z;
+        vec4 d2 = texture2D(uDet, vW.yz * s2) * bw.x + texture2D(uDet, vW.zx * s2) * bw.y + texture2D(uDet, vW.xy * s2) * bw.z;
+        float camD = length(vW - uCam);
+        float fine = mix(0.72 + 0.56 * d1.r, 1.0, smoothstep(30.0, 90.0, camD));
+        vec3 base = vCol * fine * (0.86 + 0.28 * d2.g);
+        // micro-normal from detail for a rougher, rocky look
+        N = normalize(N + (vec3(d1.b, d1.r, d2.b) - 0.5) * 0.35 * (1.0 - smoothstep(20.0, 60.0, camD)));
+        float sky = min(vSky, 1.0);
+        vec3 c = shade(base, N, vW, sky);
+        if (vSky > 1.5) c = vCol * 1.25 + vec3(0.15, 0.1, 0.0);
+        gl_FragColor = vec4(fog(c, vW), 1.0);
+      }`,
+  });
+}
+
+export function floraMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: U as any,
+    vertexShader: /* glsl */`
+      attribute vec3 color; attribute float sway; uniform float uTime;
+      varying vec3 vCol; varying vec3 vN; varying vec3 vW;
+      void main(){ vec4 w = modelMatrix * vec4(position, 1.0);
+        float ph = dot(w.xyz, vec3(0.13, 0.17, 0.11));
+        w.xyz += vec3(sin(uTime * 1.3 + ph), cos(uTime * 1.1 + ph * 1.3), sin(uTime * 0.9 + ph * 0.7)) * 0.07 * sway;
+        vW = w.xyz; vN = normal; vCol = color; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */`
+      varying vec3 vCol; varying vec3 vN; varying vec3 vW;
+      ${LIGHT_FN}
+      void main(){ vec3 N = normalize(vN); if (!gl_FrontFacing) N = -N;
+        vec3 c = shade(vCol, N, vW, 1.0);
+        // soft translucency of leaves toward the sun
+        gl_FragColor = vec4(fog(c, vW), 1.0); }`,
+    side: THREE.DoubleSide,
+  });
+}
+
+export function grassMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...U, uTex: { value: grassTexture() } } as any,
+    vertexShader: /* glsl */`
+      attribute vec3 color; attribute float sway; uniform float uTime; uniform float uWind;
+      varying vec3 vCol; varying vec3 vW; varying vec2 vUv;
+      void main(){ vec4 w = modelMatrix * vec4(position, 1.0);
+        float ph = dot(w.xyz, vec3(0.31, 0.27, 0.23));
+        vec3 up = normalize(w.xyz);
+        vec3 t = normalize(cross(up, vec3(0.3, 0.8, 0.5)));
+        w.xyz += t * sin(uTime * 2.2 + ph) * 0.12 * sway * uWind;
+        vW = w.xyz; vCol = color; vUv = uv; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */`
+      uniform sampler2D uTex; uniform float uGrassFar;
+      varying vec3 vCol; varying vec3 vW; varying vec2 vUv;
+      ${LIGHT_FN}
+      void main(){ vec4 t = texture2D(uTex, vUv);
+        float d = length(vW - uCam);
+        if (t.a < 0.5 || d > uGrassFar) discard;
+        vec3 up = normalize(vW);
+        vec3 c = shade(t.rgb * vCol, up, vW, 1.0);
+        gl_FragColor = vec4(fog(c, vW), 1.0); }`,
+    side: THREE.DoubleSide,
+  });
+}
+
+// ---------------------------------------------------------------- land mask (ocean discard over land, LOD colours)
+export function buildLandMap(t: Terrain): THREE.DataTexture {
+  const W = 512, H = 256;
+  const data = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    const lat = ((y + 0.5) / H - 0.5) * Math.PI, cl = Math.cos(lat), sl = Math.sin(lat);
+    for (let x = 0; x < W; x++) {
+      const lon = ((x + 0.5) / W) * Math.PI * 2;
+      const h = t.height(cl * Math.cos(lon), sl, cl * Math.sin(lon));
+      const i = (y * W + x) * 4;
+      data[i] = Math.max(0, Math.min(255, 128 + h * 2)); // encoded height
+      data[i + 1] = data[i + 2] = 0; data[i + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, W, H);
+  tex.wrapS = THREE.RepeatWrapping; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function oceanMesh(land: THREE.Texture): THREE.Mesh {
+  const geo = new THREE.IcosahedronGeometry(SEA_R, 64);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { ...U, uLand: { value: land } } as any,
+    vertexShader: /* glsl */`
+      uniform float uTime; varying vec3 vW; varying vec3 vP;
+      void main(){ vec3 p = position; vec3 n = normalize(p);
+        float w = sin(dot(p, vec3(0.21, 0.11, 0.17)) + uTime * 1.2) * 0.12 + sin(dot(p, vec3(-0.13, 0.27, 0.07)) + uTime * 1.7) * 0.08;
+        p += n * w; vP = p; vec4 wp = modelMatrix * vec4(p, 1.0); vW = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
+    fragmentShader: /* glsl */`
+      uniform sampler2D uLand;
+      varying vec3 vW; varying vec3 vP;
+      ${LIGHT_FN}
+      void main(){
+        vec3 up = normalize(vW);
+        vec2 uv = vec2(atan(up.z, up.x) / 6.2831853, asin(clamp(up.y, -1.0, 1.0)) / 3.14159265 + 0.5);
+        float h = (texture2D(uLand, uv).r * 255.0 - 128.0) / 2.0;
+        if (h > 3.0) discard;
+        // procedural wave normals
+        float t = uTime;
+        vec3 q = vW * 0.35;
+        vec3 wn = vec3(sin(q.x * 1.3 + t * 1.4) + sin(q.z * 2.1 - t * 1.1), sin(q.y * 1.7 + t * 1.2) + sin(q.x * 2.7 + t * 0.8), sin(q.z * 1.5 - t * 1.6) + sin(q.y * 2.3 + t));
+        vec3 N = normalize(up + wn * 0.06);
+        vec3 V = normalize(uCam - vW);
+        bool below = length(uCam) < length(vW);
+        if (below) N = -N;
+        float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+        float su = dot(up, uSun);
+        float day = smoothstep(-0.2, 0.25, su);
+        vec3 deep = vec3(0.02, 0.12, 0.25), shallow = vec3(0.07, 0.42, 0.48);
+        vec3 base = mix(deep, shallow, smoothstep(-25.0, 0.0, h));
+        vec3 skyc = mix(vec3(0.02, 0.03, 0.06), vec3(0.5, 0.65, 0.85), day);
+        vec3 c = shade(base, N, vW, 1.0);
+        c = mix(c, skyc, fres * 0.65);
+        vec3 H = normalize(uSun + V);
+        c += vec3(1.0, 0.92, 0.8) * pow(max(dot(N, H), 0.0), 220.0) * 2.5 * smoothstep(-0.05, 0.1, su);
+        // shore foam
+        c += vec3(0.8) * smoothstep(-1.2, 0.5, h) * (0.5 + 0.5 * sin(t * 2.0 + length(vW) * 3.0)) * 0.35;
+        float a = below ? 0.6 : mix(0.82, 0.97, fres);
+        gl_FragColor = vec4(fog(c, vW), a);
+      }`,
+    transparent: true,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const m = new THREE.Mesh(geo, mat);
+  m.renderOrder = 2;
+  return m;
+}
+
+/** Whole-planet low-res terrain for distant views and orbit. Sunk slightly so detailed chunks cover it. */
+export function lodPlanet(t: Terrain): THREE.Mesh {
+  const RES = 96;
+  const pos: number[] = [], col: number[] = [], sky: number[] = [], idx: number[] = [];
+  const c = [0, 0, 0], d = [0, 0, 0];
+  for (let f = 0; f < 6; f++) {
+    const base = pos.length / 3;
+    for (let j = 0; j <= RES; j++) for (let i = 0; i <= RES; i++) {
+      gridFace(f, i / RES, j / RES, d);
+      const s = t.surface(d[0], d[1], d[2]);
+      const r = SEA_R + Math.max(s.h, -80) - 1.6;
+      pos.push(d[0] * r, d[1] * r, d[2] * r);
+      groundColor(t, s, 0, d[0] * r, d[1] * r, d[2] * r, 0.95 - Math.min(0.4, Math.max(0, s.h - 40) / 200), 0, c);
+      // forests look darker from afar
+      col.push(c[0], c[1], c[2]); sky.push(1);
+    }
+    for (let j = 0; j < RES; j++) for (let i = 0; i < RES; i++) {
+      const a = base + j * (RES + 1) + i;
+      idx.push(a, a + 1, a + RES + 2, a, a + RES + 2, a + RES + 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('sky', new THREE.Float32BufferAttribute(sky, 1));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, terrainMaterial(true));
+  m.frustumCulled = false;
+  return m;
+}
+
+export function skyDome(): THREE.Mesh {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { ...U, uSeaR: { value: SEA_R }, uAtmo: { value: ATMO_H } } as any,
+    vertexShader: /* glsl */`varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z = gl_Position.w; }`,
+    fragmentShader: /* glsl */`
+      uniform vec3 uSun; uniform vec3 uCam; uniform float uSeaR; uniform float uAtmo; uniform float uNV;
+      varying vec3 vW;
+      float hash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+      void main(){
+        vec3 dir = normalize(vW - uCam);
+        float rc = length(uCam); vec3 up = uCam / rc;
+        float alt = clamp((rc - uSeaR) / uAtmo, 0.0, 1.0);
+        float su = dot(up, uSun);
+        float day = smoothstep(-0.22, 0.25, su);
+        float hz = -sqrt(max(0.0, 1.0 - (uSeaR * uSeaR) / (rc * rc)));
+        float e = clamp((dot(dir, up) - hz) / (1.0 - hz), 0.0, 1.0);
+        vec3 zen = mix(vec3(0.01, 0.015, 0.04), vec3(0.16, 0.36, 0.78), day);
+        vec3 hor = mix(vec3(0.03, 0.04, 0.08), vec3(0.62, 0.76, 0.92), day);
+        vec3 col = mix(hor, zen, pow(e, 0.42));
+        float sd = dot(dir, uSun);
+        float dusk = exp(-su * su * 22.0);
+        col += vec3(1.0, 0.42, 0.12) * pow(max(sd, 0.0), 5.0) * dusk * (1.0 - e) * 1.1;
+        col += vec3(0.9, 0.35, 0.2) * dusk * (1.0 - e) * 0.18;
+        float space = smoothstep(0.25, 1.0, alt);
+        col = mix(col, vec3(0.0), space);
+        // stars
+        vec3 sp = floor(dir * 420.0);
+        float st = hash(sp);
+        float star = smoothstep(0.9975, 1.0, st) * (0.5 + 0.5 * hash(sp + 3.1));
+        col += vec3(star) * clamp((1.0 - day) + space, 0.0, 1.0) * 1.4;
+        // milky band
+        float band = exp(-pow(dot(dir, normalize(vec3(0.3, 0.8, -0.5))), 2.0) * 60.0);
+        col += vec3(0.025, 0.024, 0.035) * band * clamp((1.0 - day) + space, 0.0, 1.0) * (0.6 + 0.4 * hash(floor(dir * 90.0)));
+        // sun
+        col += vec3(1.0, 0.92, 0.75) * smoothstep(0.9993, 0.9997, sd) * 6.0;
+        col += vec3(1.0, 0.8, 0.5) * pow(max(sd, 0.0), 60.0) * (0.35 + space * 0.4);
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+    side: THREE.BackSide,
+    depthWrite: false,
+  });
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), mat);
+  m.renderOrder = -10; m.frustumCulled = false;
+  return m;
+}
+
+export function atmosphereShell(): THREE.Mesh {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { ...U, uFade: { value: 0 } } as any,
+    vertexShader: /* glsl */`varying vec3 vW; varying vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normalize(position); gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */`
+      uniform vec3 uSun; uniform vec3 uCam; uniform float uFade;
+      varying vec3 vW; varying vec3 vN;
+      void main(){
+        vec3 V = normalize(uCam - vW);
+        float rim = 1.0 - abs(dot(vN, V));
+        float lit = smoothstep(-0.35, 0.4, dot(vN, uSun));
+        vec3 c = mix(vec3(0.35, 0.6, 1.0), vec3(1.0, 0.55, 0.3), exp(-pow(dot(vN, uSun), 2.0) * 25.0) * 0.6);
+        float a = pow(rim, 2.6) * lit * uFade;
+        gl_FragColor = vec4(c * a * 1.6, a);
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide,
+  });
+  const m = new THREE.Mesh(new THREE.SphereGeometry(SEA_R + 55, 96, 48), mat);
+  m.renderOrder = 5;
+  return m;
+}
+
+export function cloudLayer(seed: number): THREE.Mesh {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { ...U, uTex: { value: cloudTexture(seed) }, uRot: { value: 0 } } as any,
+    vertexShader: /* glsl */`varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */`
+      uniform sampler2D uTex; uniform vec3 uSun; uniform vec3 uCam; uniform float uRot; uniform vec3 uFog; uniform float uFogD;
+      varying vec2 vUv; varying vec3 vW;
+      void main(){
+        float a = texture2D(uTex, vec2(vUv.x + uRot, vUv.y)).a;
+        if (a < 0.02) discard;
+        vec3 up = normalize(vW);
+        float su = dot(up, uSun);
+        float day = smoothstep(-0.2, 0.25, su);
+        vec3 c = mix(vec3(0.06, 0.07, 0.1), vec3(1.0), day);
+        c = mix(c, vec3(1.0, 0.6, 0.4), exp(-su * su * 25.0) * 0.5 * day);
+        float d = length(vW - uCam);
+        float fade = 1.0 - smoothstep(900.0, 2600.0, d);
+        gl_FragColor = vec4(c, a * 0.9 * max(fade, 0.35) * (0.25 + 0.75 * day));
+      }`,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const m = new THREE.Mesh(new THREE.SphereGeometry(CLOUD_R, 96, 48), mat);
+  m.renderOrder = 4;
+  return m;
+}
+
+export function moonMesh(): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(70, 32, 16), new THREE.MeshLambertMaterial({ map: moonTexture() }));
+  return m;
+}
+
+export function setFogFromSky(camPos: THREE.Vector3, sun: THREE.Vector3, underwater: boolean): void {
+  const rc = camPos.length(); const up = camPos.clone().divideScalar(rc);
+  const su = up.dot(sun);
+  const day = THREE.MathUtils.smoothstep(su, -0.22, 0.25);
+  const alt = THREE.MathUtils.clamp((rc - SEA_R) / ATMO_H, 0, 1);
+  const c = [0, 0, 0];
+  const hor = new THREE.Color().setRGB(0.03 + 0.59 * day, 0.04 + 0.72 * day, 0.08 + 0.84 * day);
+  const dusk = Math.exp(-su * su * 22);
+  hor.r += 0.18 * dusk * 0.9; hor.g += 0.06 * dusk;
+  if (underwater) { hexTo(0x0b3550, c); U.uFog.value.setRGB(c[0] * (0.2 + day), c[1] * (0.2 + day), c[2] * (0.25 + day)); U.uFogD.value = 0.05; return; }
+  U.uFog.value.copy(hor);
+  U.uFogD.value = 0.0055 * (1 - alt) + 0.00004;
+}

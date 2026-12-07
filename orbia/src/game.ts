@@ -1,0 +1,1091 @@
+// Orbia: game loop, chunk streaming, interaction (dig/sculpt/chop/fight/eat), survival stats, day/night,
+// creative mod menu (ultra flight to orbit), saving.
+import * as THREE from 'three';
+import { World, Chunk, chunkKey } from './world';
+import { meshChunk } from './mesher';
+import { buildFlora, TREE_INFO, TREE_NAMES, TT } from './flora';
+import { SEA_R, CHUNK, DAY_LENGTH, ATMO_H, CORE_R } from './config';
+import { BIOME_NAMES, Biome, M, MATS } from './terrain';
+import { Player } from './player';
+import { Input } from './input';
+import { Mobs, MobType } from './mobs';
+import { Inventory } from './inventory';
+import { ITEMS, I, item, mineDrop, digTime, canHarvest, RECIPES } from './items';
+import { U, terrainMaterial, floraMaterial, grassMaterial, oceanMesh, lodPlanet, skyDome, atmosphereShell, cloudLayer, moonMesh, setFogFromSky, buildLandMap } from './render';
+import { Sfx } from './audio';
+import { $, slotHTML, toast, show, hide } from './ui';
+import { itemIcon } from './textures';
+import { buildAvatar, buildFPArm, animateAvatar, loadSkinTexture, currentSkinURL, Avatar, nameTag, playerName } from './skin';
+
+export type Mode = 'survival' | 'creative';
+export interface WorldMeta { id: string; name: string; seed: number; mode: Mode; created: number; played: number; }
+export interface Settings { rd: number; q: number; sens: number; fov: number; vol: number; grass: boolean; fps: boolean; }
+
+export const DEFAULT_SETTINGS: Settings = { rd: 80, q: 1, sens: 1, fov: 75, vol: 0.7, grass: true, fps: false };
+
+interface Torch { x: number; y: number; z: number; obj: THREE.Object3D; }
+
+const tv = new THREE.Vector3(), tv2 = new THREE.Vector3(), tv3 = new THREE.Vector3();
+
+export class Game {
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  camera: THREE.PerspectiveCamera;
+  world!: World;
+  player!: Player;
+  mobs!: Mobs;
+  input: Input;
+  inv = new Inventory();
+  sfx = new Sfx();
+  meta!: WorldMeta;
+  settings: Settings;
+  running = false;
+  paused = false;
+
+  // survival
+  health = 20; hunger = 20; oxygen = 10; exhaustion = 0; regenT = 0; starveT = 0; drownT = 0; hurtFlash = 0;
+  spawn = new THREE.Vector3();
+  time = 0;
+
+  // mods (creative)
+  mod = { ultra: false, flySpeed: 40, noclip: false, walk: 1, jump: 1, gravity: 1, brush: 2, night: false, freeze: false, mobs: true, instant: true };
+
+  private termMat = terrainMaterial();
+  private floraMat = floraMaterial();
+  private grassMat = grassMaterial();
+  private sky = skyDome();
+  private ocean!: THREE.Mesh;
+  private lod!: THREE.Mesh;
+  private clouds!: THREE.Mesh;
+  private atmo = atmosphereShell();
+  private moon = moonMesh();
+  private sunLight = new THREE.DirectionalLight(0xffffff, 1.2);
+  private hemi = new THREE.HemisphereLight(0xbcd4ff, 0x4a3a2a, 0.5);
+  private chunkGroup = new THREE.Group();
+  private queue: Chunk[] = [];
+  private lastStream = new THREE.Vector3(1e9, 0, 0);
+  private streamT = 0;
+  private brush: THREE.Mesh;
+  private hand = new THREE.Group();
+  private fpArm: THREE.Group | null = null;
+  private avatar!: Avatar;
+  private avatarItem: THREE.Object3D | null = null;
+  private skinTex: THREE.Texture | null = null;
+  camMode = 0; // 0 first person, 1 behind, 2 front
+  private walkPhase = 0;
+  private handItem: THREE.Object3D | null = null;
+  private handId = -1;
+  private swing = 0;
+  private digAcc = 0;
+  private digTarget = '';
+  private actCd = 0;
+  private torches: Torch[] = [];
+  private torchGroup = new THREE.Group();
+  private particles: THREE.Points;
+  private pData: { p: THREE.Vector3; v: THREE.Vector3; life: number }[] = [];
+  private fpsAcc = 0; private fpsN = 0; private fps = 60;
+  private saveT = 0;
+  private lastFrame = 0;
+  private spaceShown = false;
+  private target: { kind: 'none' | 'terrain' | 'tree' | 'mob'; p: THREE.Vector3; n: THREE.Vector3; d: number; tree?: any; mob?: any } = { kind: 'none', p: new THREE.Vector3(), n: new THREE.Vector3(), d: 0 };
+
+  constructor(public canvas: HTMLCanvasElement, settings: Settings) {
+    this.settings = settings;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setClearColor(0x000000);
+    this.camera = new THREE.PerspectiveCamera(settings.fov, 1, 0.1, 5000);
+    this.input = new Input(canvas, $('joy'), $('knob'));
+    this.input.onFlyToggle = () => this.toggleFly();
+    this.applySettings();
+    window.addEventListener('resize', () => this.resize());
+    this.resize();
+
+    this.scene.add(this.sky, this.chunkGroup, this.atmo, this.moon, this.sunLight, this.sunLight.target, this.hemi, this.torchGroup);
+    this.brush = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.25, depthWrite: false }));
+    this.brush.visible = false; this.scene.add(this.brush);
+    // view-model hand
+    this.setSkin(currentSkinURL());
+    this.hand.position.set(0.3, -0.28, -0.5); this.hand.rotation.set(0.1, 0.15, 0);
+    this.camera.add(this.hand); this.scene.add(this.camera);
+    // particles
+    const pg = new THREE.BufferGeometry();
+    pg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(200 * 3), 3));
+    pg.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(200 * 3), 3));
+    this.particles = new THREE.Points(pg, new THREE.PointsMaterial({ size: 0.13, vertexColors: true }));
+    this.particles.frustumCulled = false; this.scene.add(this.particles);
+
+    this.bindHUD();
+    this.inv.onChange = () => this.renderHotbar();
+  }
+
+  /** Loads a 64×64 skin and rebuilds the character + first-person arm. */
+  setSkin(url: string) {
+    this.skinTex?.dispose();
+    this.skinTex = loadSkinTexture(url);
+    if (this.fpArm) this.hand.remove(this.fpArm);
+    this.fpArm = buildFPArm(this.skinTex);
+    this.fpArm.position.set(0.02, -0.05, 0.05);
+    this.hand.add(this.fpArm);
+    if (this.avatar) this.scene.remove(this.avatar.root);
+    this.avatar = buildAvatar(this.skinTex);
+    this.avatar.root.visible = false;
+    this.scene.add(this.avatar.root);
+    this.setName(playerName());
+    this.handId = -1; // re-attach held item
+  }
+
+  private tag: THREE.Sprite | null = null;
+  setName(name: string) {
+    if (this.tag) { this.tag.parent?.remove(this.tag); (this.tag.material as THREE.SpriteMaterial).map?.dispose(); }
+    this.tag = nameTag(name);
+    this.avatar.root.add(this.tag);
+  }
+
+  cycleCamera() {
+    this.camMode = (this.camMode + 1) % 3;
+    toast(['Primera persona', 'Tercera persona', 'Vista frontal'][this.camMode]);
+  }
+
+  // ------------------------------------------------------------------ settings
+  applySettings() {
+    const s = this.settings;
+    const pr = [0.6, 0.85, 1.25][s.q] ?? 1;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pr * (window.devicePixelRatio > 1 ? 1.5 : 1)));
+    this.camera.fov = s.fov; this.camera.updateProjectionMatrix();
+    this.input.sens = s.sens;
+    this.sfx.setVolume(s.vol);
+    U.uGrassFar.value = s.q === 0 ? 0 : s.q === 1 ? 34 : 55;
+    $('info').style.display = '';
+    this.resize();
+  }
+
+  resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+  }
+
+  // ------------------------------------------------------------------ world lifecycle
+  async start(meta: WorldMeta, saved: any | null, progress: (f: number, msg: string) => void) {
+    this.meta = meta;
+    this.world = new World(meta.seed);
+    this.player = new Player(this.world);
+    this.mobs = new Mobs(this.world);
+    this.scene.add(this.mobs.group);
+    this.player.onLand = s => this.onLand(s);
+    this.player.onStep = () => this.sfx.step(false);
+    progress(0.05, 'Esculpiendo continentes…');
+    await tick();
+    const land = buildLandMap(this.world.terrain);
+    progress(0.25, 'Llenando océanos…');
+    await tick();
+    this.ocean = oceanMesh(land); this.scene.add(this.ocean);
+    this.lod = lodPlanet(this.world.terrain); this.scene.add(this.lod);
+    progress(0.45, 'Formando nubes…');
+    await tick();
+    this.clouds = cloudLayer(meta.seed); this.scene.add(this.clouds);
+
+    if (saved) {
+      if (saved.ops) this.world.deserialize(saved.ops);
+      this.spawn.fromArray(saved.spawn);
+      this.player.spawnAt(new THREE.Vector3().fromArray(saved.pos));
+      if (saved.fwd) this.player.fwd.fromArray(saved.fwd);
+      this.player.pitch = saved.pitch ?? 0;
+      this.player.flying = !!saved.flying && meta.mode === 'creative';
+      this.health = saved.health ?? 20; this.hunger = saved.hunger ?? 20;
+      this.time = saved.time ?? 0;
+      this.inv.load(saved.inv ?? []);
+      if (saved.mod) Object.assign(this.mod, saved.mod);
+      for (const t of saved.torches ?? []) this.addTorch(t[0], t[1], t[2]);
+    } else {
+      progress(0.5, 'Buscando un lugar para aterrizar…');
+      await tick();
+      const sp = this.findBiomeSpot([Biome.PLAINS, Biome.FOREST, Biome.BIRCH, Biome.SAVANNA], meta.seed) ?? new THREE.Vector3(0, SEA_R + 30, 0);
+      this.spawn.copy(sp);
+      this.player.spawnAt(sp);
+      const lon = Math.atan2(sp.z, sp.x);
+      this.time = ((lon + 0.6) / (Math.PI * 2)) * DAY_LENGTH; // mid-morning
+      this.health = 20; this.hunger = 20;
+      if (meta.mode === 'creative') this.fillCreativeHotbar();
+      else this.inv.load([]);
+    }
+    progress(0.6, 'Generando terreno cercano…');
+    // synchronous initial load around the player
+    this.streamChunks(true);
+    const total = this.queue.length || 1;
+    while (this.queue.length) {
+      const t0 = performance.now();
+      while (this.queue.length && performance.now() - t0 < 30) this.buildNext();
+      progress(0.6 + 0.4 * (1 - this.queue.length / total), 'Generando terreno cercano…');
+      await tick();
+    }
+    // settle on the ground
+    this.dropToGround();
+    this.applyMode();
+    this.renderHotbar();
+    this.running = true; this.paused = false;
+    this.lastFrame = performance.now();
+    setTimeout(() => toast(`¡Hola, ${playerName()}! Bienvenido a ${meta.name}`), 400);
+    requestAnimationFrame(t => this.frame(t));
+  }
+
+  /** Finds a surface point in one of the wanted biomes (deterministic by seed). */
+  findBiomeSpot(biomes: Biome[], seed: number, near?: THREE.Vector3): THREE.Vector3 | null {
+    const t = this.world.terrain;
+    let s = seed % 100000 + 1;
+    const r = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+    for (let i = 0; i < 6000; i++) {
+      let d: THREE.Vector3;
+      if (near && i < 3000) {
+        const up = near.clone().normalize();
+        const t1 = new THREE.Vector3(0, 1, 0).cross(up); if (t1.lengthSq() < 0.01) t1.set(1, 0, 0).cross(up); t1.normalize();
+        const t2 = up.clone().cross(t1);
+        const ang = r() * Math.PI * 2, dist = 0.05 + (i / 3000) * 3;
+        d = up.clone().multiplyScalar(Math.cos(dist)).addScaledVector(t1.multiplyScalar(Math.cos(ang)).add(t2.multiplyScalar(Math.sin(ang))), Math.sin(dist)).normalize();
+      } else {
+        const u = r() * 2 - 1, a = r() * Math.PI * 2, q = Math.sqrt(1 - u * u);
+        d = new THREE.Vector3(q * Math.cos(a), u * 0.8, q * Math.sin(a)).normalize();
+      }
+      const sf = t.surface(d.x, d.y, d.z);
+      if (biomes.includes(sf.biome) && (sf.h > 2.5 || biomes.includes(Biome.OCEAN))) return d.multiplyScalar(SEA_R + Math.max(sf.h, 0) + 3);
+    }
+    return null;
+  }
+
+  dropToGround() {
+    const p = this.player.pos, up = p.clone().normalize();
+    const top = up.clone().multiplyScalar(p.length() + 40);
+    const d = this.world.raycast(top.x, top.y, top.z, -up.x, -up.y, -up.z, 140);
+    if (d >= 0) p.copy(top).addScaledVector(up, -d + 0.15);
+    this.player.vel.set(0, 0, 0);
+  }
+
+  applyMode() {
+    const cr = this.meta.mode === 'creative';
+    $('bMod').classList.toggle('hidden', !cr);
+    $('bFly').classList.toggle('hidden', !cr);
+    $('bars').classList.toggle('hidden', cr);
+    if (!cr) { this.player.flying = false; this.player.noclip = false; this.mod.ultra = false; }
+    this.applyMods();
+  }
+
+  applyMods() {
+    const p = this.player, cr = this.meta.mode === 'creative';
+    p.noclip = cr && this.mod.noclip && p.flying;
+    p.flyMult = cr && this.mod.ultra ? this.mod.flySpeed : 1;
+    p.walkMult = cr ? this.mod.walk : 1;
+    p.jumpMult = cr ? this.mod.jump : 1;
+    p.gravityMult = cr ? this.mod.gravity : 1;
+    U.uNV.value = cr && this.mod.night ? 0.55 : 0;
+    $('bFly').classList.toggle('on', p.flying);
+  }
+
+  toggleFly() {
+    if (this.meta?.mode !== 'creative' || this.paused) return;
+    this.player.flying = !this.player.flying;
+    if (!this.player.flying) this.mod.ultra = false;
+    this.applyMods();
+    toast(this.player.flying ? 'Vuelo activado' : 'Vuelo desactivado');
+  }
+
+  fillCreativeHotbar() {
+    const ids = [M.GRASS, M.DIRT, M.STONE, M.SAND, M.WOOD, M.PLANKS, M.BRICK, M.GLASSY, I.TORCH];
+    this.inv.load(ids.map(id => ({ id, n: 99 })));
+  }
+
+  stop() {
+    this.running = false;
+    this.save();
+    for (const c of this.world.chunks.values()) this.disposeChunk(c);
+    this.world.chunks.clear();
+    this.mobs.clear(); this.scene.remove(this.mobs.group);
+    for (const t of this.torches) this.torchGroup.remove(t.obj);
+    this.torches = [];
+    [this.ocean, this.lod, this.clouds].forEach(o => { if (o) { this.scene.remove(o); o.geometry.dispose(); } });
+  }
+
+  save() {
+    if (!this.world || !this.meta) return;
+    const p = this.player;
+    const data = {
+      ops: this.world.serialize(), spawn: this.spawn.toArray(), pos: p.pos.toArray(), fwd: p.fwd.toArray(), pitch: p.pitch,
+      flying: p.flying, health: this.health, hunger: this.hunger, time: this.time, inv: this.inv.toJSON(), mod: this.mod,
+      torches: this.torches.map(t => [+t.x.toFixed(2), +t.y.toFixed(2), +t.z.toFixed(2)]),
+    };
+    try {
+      localStorage.setItem('orbia.w.' + this.meta.id, JSON.stringify(data));
+      this.meta.played = Date.now();
+      const idx: WorldMeta[] = JSON.parse(localStorage.getItem('orbia.index') || '[]');
+      const i = idx.findIndex(w => w.id === this.meta.id);
+      if (i >= 0) idx[i] = this.meta; else idx.push(this.meta);
+      localStorage.setItem('orbia.index', JSON.stringify(idx));
+    } catch { toast('⚠ No se pudo guardar (almacenamiento lleno)'); }
+  }
+
+  // ------------------------------------------------------------------ chunk streaming
+  private streamChunks(force = false) {
+    const p = this.player.pos;
+    const alt = p.length() - SEA_R;
+    if (!force && alt > ATMO_H + 150) { this.queue.length = 0; return; } // only LOD in orbit
+    const RD = this.settings.rd;
+    const n = Math.ceil(RD / CHUNK) + 1;
+    const pcx = Math.floor(p.x / CHUNK), pcy = Math.floor(p.y / CHUNK), pcz = Math.floor(p.z / CHUNK);
+    const t = this.world.terrain;
+    const want: Chunk[] = [];
+    const wantKeys = new Set<string>();
+    for (let cz = pcz - n; cz <= pcz + n; cz++) for (let cy = pcy - n; cy <= pcy + n; cy++) for (let cx = pcx - n; cx <= pcx + n; cx++) {
+      if (!World.relevant(cx, cy, cz)) continue;
+      const mx = (cx + 0.5) * CHUNK, my = (cy + 0.5) * CHUNK, mz = (cz + 0.5) * CHUNK;
+      const dist = Math.hypot(mx - p.x, my - p.y, mz - p.z);
+      if (dist > RD + 28) continue;
+      const k = chunkKey(cx, cy, cz);
+      const has = this.world.chunks.get(k);
+      if (!has && !this.world.opIndex.has(k)) {
+        const cr = Math.hypot(mx, my, mz);
+        const hc = t.height(mx / cr, my / cr, mz / cr);
+        if (cr - 28 > SEA_R + Math.max(hc, 0) + 32) continue;                    // empty sky
+        if (cr + 28 < SEA_R + hc - 36 && dist > 40) continue;                     // deep rock, out of sight
+      }
+      const c = has ?? this.world.ensureLazy(cx, cy, cz);
+      c.dist = dist;
+      wantKeys.add(k);
+      if (!c.meshed || c.dirty) want.push(c);
+    }
+    want.sort((a, b) => a.dist - b.dist);
+    this.queue = want;
+    // unload far chunks
+    for (const [k, c] of this.world.chunks) {
+      if (wantKeys.has(k)) continue;
+      const mx = (c.cx + 0.5) * CHUNK, my = (c.cy + 0.5) * CHUNK, mz = (c.cz + 0.5) * CHUNK;
+      if (Math.hypot(mx - p.x, my - p.y, mz - p.z) > RD + 70) { this.disposeChunk(c); this.world.chunks.delete(k); }
+    }
+    U.uHole.value = alt < 200 ? Math.max(0, RD - 22) : 0;
+  }
+
+  private buildNext() {
+    const c = this.queue.shift();
+    if (!c) return;
+    if (!c.generated) this.world.generateLazy(c);
+    this.remesh(c);
+  }
+
+  private remesh(c: Chunk) {
+    this.disposeChunk(c);
+    c.dirty = false; c.meshed = true;
+    const md = meshChunk(this.world, c);
+    if (!md || md.idx.length === 0) { c.trees = []; return; }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(md.pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(md.nor, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(md.col, 3));
+    g.setAttribute('sky', new THREE.BufferAttribute(md.sky, 1));
+    g.setIndex(new THREE.BufferAttribute(md.idx, 1));
+    g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, this.termMat);
+    this.chunkGroup.add(mesh);
+    c.mesh = mesh;
+    const f = buildFlora(md.ground, this.world.terrain.seed, this.world.removedTrees, this.settings.grass && this.settings.q > 0);
+    c.trees = f.trees;
+    const grp = new THREE.Group();
+    if (f.idx.length) {
+      const fg = new THREE.BufferGeometry();
+      fg.setAttribute('position', new THREE.Float32BufferAttribute(f.pos, 3));
+      fg.setAttribute('normal', new THREE.Float32BufferAttribute(f.nor, 3));
+      fg.setAttribute('color', new THREE.Float32BufferAttribute(f.col, 3));
+      fg.setAttribute('sway', new THREE.Float32BufferAttribute(f.sway, 1));
+      fg.setIndex(f.pos.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(f.idx, 1) : new THREE.Uint16BufferAttribute(f.idx, 1));
+      fg.computeBoundingSphere();
+      grp.add(new THREE.Mesh(fg, this.floraMat));
+    }
+    if (f.gidx.length) {
+      const gg = new THREE.BufferGeometry();
+      gg.setAttribute('position', new THREE.Float32BufferAttribute(f.gpos, 3));
+      gg.setAttribute('uv', new THREE.Float32BufferAttribute(f.guv, 2));
+      gg.setAttribute('color', new THREE.Float32BufferAttribute(f.gcol, 3));
+      gg.setAttribute('sway', new THREE.Float32BufferAttribute(f.gsway, 1));
+      gg.setIndex(f.gidx);
+      gg.computeBoundingSphere();
+      grp.add(new THREE.Mesh(gg, this.grassMat));
+    }
+    if (grp.children.length) { this.chunkGroup.add(grp); c.flora = grp; }
+  }
+
+  private disposeChunk(c: Chunk) {
+    if (c.mesh) { this.chunkGroup.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh = null; }
+    if (c.flora) { this.chunkGroup.remove(c.flora); c.flora.children.forEach((m: any) => m.geometry.dispose()); c.flora = null; }
+    c.meshed = false;
+  }
+
+  private nearbyTrees(p: THREE.Vector3, rad: number) {
+    const out: any[] = [];
+    const n = Math.ceil(rad / CHUNK);
+    const pcx = Math.floor(p.x / CHUNK), pcy = Math.floor(p.y / CHUNK), pcz = Math.floor(p.z / CHUNK);
+    for (let cz = pcz - n; cz <= pcz + n; cz++) for (let cy = pcy - n; cy <= pcy + n; cy++) for (let cx = pcx - n; cx <= pcx + n; cx++) {
+      const c = this.world.get(cx, cy, cz);
+      if (c) for (const t of c.trees) if (Math.abs(t.x - p.x) < rad && Math.abs(t.y - p.y) < rad && Math.abs(t.z - p.z) < rad) out.push(t);
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ frame
+  private frame(now: number) {
+    if (!this.running) return;
+    requestAnimationFrame(t => this.frame(t));
+    let dt = Math.min(0.05, (now - this.lastFrame) / 1000);
+    this.lastFrame = now;
+    this.fpsAcc += dt; this.fpsN++;
+    if (this.fpsAcc > 0.5) { this.fps = Math.round(this.fpsN / this.fpsAcc); this.fpsAcc = 0; this.fpsN = 0; }
+    if (this.paused) { this.render(); return; }
+    U.uTime.value += dt;
+    const cr = this.meta.mode === 'creative';
+    if (!(cr && this.mod.freeze)) this.time += dt;
+
+    // streaming
+    this.streamT -= dt;
+    if (this.streamT < 0 || this.lastStream.distanceTo(this.player.pos) > 10) {
+      this.streamT = 0.35; this.lastStream.copy(this.player.pos); this.streamChunks();
+    }
+    const budget = this.settings.q === 0 ? 5 : 8;
+    const t0 = performance.now();
+    while (this.queue.length && performance.now() - t0 < budget) this.buildNext();
+
+    // player
+    const ctl = this.input.poll();
+    const trees = this.nearbyTrees(this.player.pos, 4);
+    this.player.update(dt, ctl, trees);
+
+    // sun & sky
+    const a = (this.time / DAY_LENGTH) * Math.PI * 2, tilt = 0.32;
+    const sun = U.uSun.value.set(Math.cos(a) * Math.cos(tilt), Math.sin(tilt) * 0.6, Math.sin(a) * Math.cos(tilt)).normalize();
+    const up = this.player.up;
+    const dayP = THREE.MathUtils.smoothstep(up.dot(sun), -0.2, 0.25);
+
+    this.updateCamera(dt);
+    this.updateTarget();
+    this.interact(dt);
+    if (!cr) this.survival(dt);
+    this.mobs.update(dt, this.player.pos, dayP, !cr || this.mod.mobs, !cr, (d, from) => this.damage(d, 'Te atacó una Sombra', from), this.player.altitude() < 120 && (!cr || this.mod.mobs));
+    this.updateParticles(dt);
+    this.updateTorches(dt);
+
+    // lights for standard materials (mobs, torches, hand)
+    this.sunLight.position.copy(this.player.pos).addScaledVector(sun, 50);
+    this.sunLight.target.position.copy(this.player.pos);
+    this.sunLight.intensity = 1.3 * THREE.MathUtils.smoothstep(up.dot(sun), -0.05, 0.15);
+    this.hemi.intensity = 0.15 + 0.5 * dayP;
+    this.hemi.position.copy(up);
+
+    // ambient sound
+    const sp = this.player.vel.length();
+    this.sfx.ambient(this.player.altitude() > 30 ? 0.6 : 0.25, this.player.flying ? sp : 0);
+
+    this.saveT += dt;
+    if (this.saveT > 30) { this.saveT = 0; this.save(); }
+    this.updateHUD(dt);
+    this.render();
+  }
+
+  private updateCamera(dt: number) {
+    const p = this.player, cam = this.camera;
+    p.eyePos(tv);
+    const bob = Math.sin(p.bob * 2) * 0.04;
+    tv.addScaledVector(p.up, bob);
+    cam.up.copy(p.up);
+    p.lookDir(tv2);
+    if (this.camMode === 0) {
+      cam.position.copy(tv);
+      cam.lookAt(tv3.copy(tv).add(tv2));
+    } else {
+      // third person: pull the camera back (or in front) along the view ray, stopping at terrain
+      const dir = this.camMode === 1 ? -1 : 1;
+      const want = 4.2;
+      const o = tv.clone();
+      const ray = tv2.clone().multiplyScalar(dir);
+      let dist = want;
+      if (!this.player.noclip) { const h = this.world.raycast(o.x, o.y, o.z, ray.x, ray.y, ray.z, want); if (h >= 0) dist = Math.max(0.6, h - 0.3); }
+      cam.position.copy(o).addScaledVector(ray, dist);
+      cam.lookAt(o);
+    }
+    // character model
+    const av = this.avatar;
+    av.root.visible = this.camMode !== 0;
+    if (av.root.visible) {
+      av.root.position.copy(p.pos);
+      const m = new THREE.Matrix4().makeBasis(p.right.clone().negate(), p.up, p.fwd);
+      av.root.quaternion.setFromRotationMatrix(m);
+      const hs = p.vel.clone().addScaledVector(p.up, -p.vel.dot(p.up)).length();
+      this.walkPhase += dt * Math.min(hs, 8) * 1.6;
+      animateAvatar(av, this.walkPhase, Math.min(1, hs / 4), this.swing, p.pitch, p.flying);
+    }
+    // dynamic clip planes: tight on the ground, huge in orbit
+    const alt = Math.max(0, p.altitude());
+    const r = p.pos.length();
+    cam.near = alt > 600 ? Math.min(alt * 0.02, 50) : 0.08;
+    cam.far = Math.max(3500, r + SEA_R * 2.5 + 4000);
+    cam.updateProjectionMatrix();
+    this.sky.position.copy(cam.position);
+    this.sky.scale.setScalar(cam.far * 0.9);
+    U.uCam.value.copy(cam.position);
+    const under = this.player.headInWater;
+    setFogFromSky(cam.position, U.uSun.value, under);
+    // celestial bodies
+    const sun = U.uSun.value;
+    const moonDir = tv2.copy(sun).negate().applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.4);
+    this.moon.position.copy(moonDir).multiplyScalar(3800);
+    this.moon.rotation.y += dt * 0.01;
+    (this.clouds.material as THREE.ShaderMaterial).uniforms.uRot.value += dt * 0.0012;
+    const fade = THREE.MathUtils.smoothstep(alt, 60, 260);
+    (this.atmo.material as THREE.ShaderMaterial).uniforms.uFade.value = fade;
+    // hand animation
+    this.swing = Math.max(0, this.swing - dt * 4);
+    const s = Math.sin(this.swing * Math.PI);
+    this.hand.position.set(0.3, -0.28 + Math.sin(p.bob * 2) * 0.015 - s * 0.05, -0.5 - s * 0.1);
+    this.hand.rotation.set(0.1 - s * 0.9, 0.15, 0);
+    this.hand.visible = !this.paused && this.camMode === 0;
+    const hid = this.inv.heldId();
+    if (hid !== this.handId) this.setHandItem(hid);
+    $('waterfx').style.opacity = under ? '1' : '0';
+  }
+
+  private setHandItem(id: number) {
+    this.handId = id;
+    if (this.handItem) { this.hand.remove(this.handItem); this.handItem = null; }
+    if (this.avatarItem) { this.avatarItem.parent?.remove(this.avatarItem); this.avatarItem = null; }
+    const d = item(id); if (!d) return;
+    let o: THREE.Object3D;
+    if (d.mat) o = new THREE.Mesh(new THREE.IcosahedronGeometry(0.11, 1), new THREE.MeshLambertMaterial({ color: d.color, emissive: d.mat === M.LAMP ? 0x806020 : 0 }));
+    else if (d.tool || d.id === I.STICK || d.id === I.TORCH) {
+      const g = new THREE.Group();
+      const h = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.4, 5), new THREE.MeshLambertMaterial({ color: 0x6b4d2e }));
+      g.add(h);
+      if (d.tool) {
+        const head = new THREE.Mesh(d.tool.type === 'sword' ? new THREE.BoxGeometry(0.03, 0.45, 0.012) : new THREE.BoxGeometry(d.tool.type === 'pick' ? 0.3 : 0.12, 0.06, 0.03), new THREE.MeshLambertMaterial({ color: d.color }));
+        head.position.y = d.tool.type === 'sword' ? 0.35 : 0.18; g.add(head);
+      }
+      if (d.id === I.TORCH) { const f = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffb030 })); f.position.y = 0.22; g.add(f); }
+      g.rotation.x = -0.7;
+      o = g;
+    } else o = new THREE.Mesh(new THREE.IcosahedronGeometry(0.07, 0), new THREE.MeshLambertMaterial({ color: d.color }));
+    o.position.set(0, 0.05, -0.32);
+    this.hand.add(o); this.handItem = o;
+    // third-person copy in the character's right hand
+    const o2 = o.clone(); o2.position.set(0, 0, 0.05); o2.rotation.set(d.tool ? Math.PI / 2 : 0, 0, 0); o2.scale.setScalar(1.6);
+    this.avatar.hand.add(o2); this.avatarItem = o2;
+  }
+
+  private render() {
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  // ------------------------------------------------------------------ targeting & interaction
+  private updateTarget() {
+    const p = this.player, cr = this.meta.mode === 'creative';
+    const reach = cr ? 12 : 6;
+    const o = p.eyePos(tv), d = p.lookDir(tv2).normalize();
+    const tg = this.target; tg.kind = 'none';
+    let best = reach;
+    const mp = this.mobs.pick(o, d, reach);
+    if (mp) { best = mp.t; tg.kind = 'mob'; tg.mob = mp.m; tg.d = mp.t; tg.p.copy(o).addScaledVector(d, mp.t); }
+    for (const t of this.nearbyTrees(o, reach + 4)) {
+      const info = TREE_INFO[t.type];
+      const tt = rayTree(o, d, t, info.r * t.scale + 0.25, Math.max(1, info.h * t.scale * 0.75));
+      if (tt >= 0 && tt < best) { best = tt; tg.kind = 'tree'; tg.tree = t; tg.d = tt; tg.p.copy(o).addScaledVector(d, tt); }
+    }
+    const hit = this.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, best);
+    if (hit >= 0 && hit < best) {
+      tg.kind = 'terrain'; tg.d = hit; tg.p.copy(o).addScaledVector(d, hit);
+      const n = [0, 0, 0]; this.world.normal(tg.p.x, tg.p.y, tg.p.z, n); tg.n.set(n[0], n[1], n[2]);
+    }
+    // brush preview
+    const held = item(this.inv.heldId());
+    this.brush.visible = tg.kind === 'terrain' && !this.paused;
+    if (this.brush.visible) {
+      const r = this.brushRadius(!!held?.mat);
+      this.brush.scale.setScalar(r);
+      this.brush.position.copy(tg.p);
+      if (held?.mat) this.brush.position.addScaledVector(tg.n, r * 0.55);
+      (this.brush.material as THREE.MeshBasicMaterial).color.setHex(held?.mat ? 0x7fd0ff : 0xffffff);
+    }
+    // label
+    let label = '';
+    if (tg.kind === 'mob') label = `${this.mobs.name(tg.mob)} ❤${Math.max(0, Math.ceil(tg.mob.hp))}`;
+    else if (tg.kind === 'tree') label = TREE_NAMES[tg.tree.type];
+    else if (tg.kind === 'terrain') label = MATS[this.materialAt(tg.p)].name;
+    $('target').textContent = label;
+  }
+
+  private brushRadius(placing: boolean) {
+    if (this.meta.mode === 'creative') return this.mod.brush * (placing ? 0.8 : 1);
+    return placing ? 1.0 : 1.15;
+  }
+
+  /** Material at a world point (placed or natural). */
+  materialAt(p: THREE.Vector3): M {
+    const m = this.world.matAt(p.x, p.y, p.z);
+    if (m) return m;
+    const r = p.length();
+    const t = this.world.terrain;
+    const s = t.surface(p.x / r, p.y / r, p.z / r);
+    return t.naturalMat(p.x, p.y, p.z, Math.max(0, SEA_R + s.h - r + 0.3), s.biome);
+  }
+
+  private interact(dt: number) {
+    const cr = this.meta.mode === 'creative';
+    const tg = this.target;
+    this.actCd -= dt;
+    const held = this.inv.held();
+    const hd = item(held?.id ?? 0);
+    let progress = 0;
+    if (this.input.digging && tg.kind !== 'none') {
+      if (tg.kind === 'mob') { if (this.actCd <= 0) this.attack(tg.mob); }
+      else if (tg.kind === 'tree') {
+        const key = 't' + tg.tree.id;
+        if (this.digTarget !== key) { this.digTarget = key; this.digAcc = 0; }
+        const axe = hd?.tool?.type === 'axe' ? hd.tool.speed : 1;
+        const per = cr ? 0.12 : tg.tree.type === TT.ROCK ? (hd?.tool?.type === 'pick' ? 0.5 : 1.4) : 0.65 / Math.sqrt(axe);
+        this.digAcc += dt; progress = this.digAcc / per;
+        if (this.digAcc >= per) { this.digAcc = 0; this.chop(tg.tree, cr); }
+      } else {
+        const mat = this.materialAt(tg.p);
+        const key = 'g' + Math.round(tg.p.x) + ',' + Math.round(tg.p.y) + ',' + Math.round(tg.p.z);
+        if (this.digTarget !== key) { this.digTarget = key; this.digAcc = 0; }
+        const tm = cr ? (this.mod.instant ? 0.09 : 0.25) : digTime(mat, held?.id ?? 0);
+        if (!isFinite(tm)) { toast('Ese material es indestructible'); this.digAcc = 0; }
+        else {
+          this.digAcc += dt; progress = this.digAcc / tm;
+          if (Math.random() < dt * 12) this.debris(tg.p, MATS[mat].color, 2);
+          if (this.digAcc >= tm) { this.digAcc = 0; this.digTerrain(tg.p, mat, cr); }
+        }
+      }
+      if (Math.random() < dt * 8) this.swing = 1;
+    } else { this.digAcc = 0; this.digTarget = ''; }
+    const arc = $('digarc');
+    arc.setAttribute('stroke-dashoffset', String(119.4 * (1 - Math.min(1, progress))));
+
+    if (this.input.useQueued) {
+      this.input.useQueued = false;
+      this.swing = 1;
+      if (tg.kind === 'mob') { this.attack(tg.mob); return; }
+      if (hd?.food !== undefined) { this.eat(hd.id, hd.food, cr); return; }
+      if (tg.kind === 'tree' && tg.tree.type === TT.BERRY) { this.chop(tg.tree, cr); return; }
+      if (tg.kind === 'terrain' && hd?.id === I.TORCH) {
+        const p = tg.p.clone().addScaledVector(tg.n, 0.05);
+        this.addTorch(p.x, p.y, p.z); this.sfx.place();
+        if (!cr) this.inv.consumeHeld();
+        return;
+      }
+      if (tg.kind === 'terrain' && hd?.mat) {
+        const r = this.brushRadius(true);
+        const c = tg.p.clone().addScaledVector(tg.n, r * 0.55);
+        // don't entomb the player
+        const pp = this.player.pos, up = this.player.up;
+        const rel = c.clone().sub(pp); const along = THREE.MathUtils.clamp(rel.dot(up), 0, 1.8);
+        const closest = pp.clone().addScaledVector(up, along);
+        if (closest.distanceTo(c) < r + 0.35 && !this.player.noclip) { toast('Demasiado cerca de ti'); return; }
+        const touched = this.world.sculpt({ x: c.x, y: c.y, z: c.z, r, add: true, mat: hd.mat });
+        for (const ch of touched) this.remesh(ch);
+        if (hd.mat === M.LAMP) this.addTorch(c.x, c.y, c.z, true);
+        this.sfx.place();
+        if (!cr) this.inv.consumeHeld();
+        return;
+      }
+      if (tg.kind === 'terrain' && !hd) { /* bare-hand tap on ground: quick dig stroke */ }
+    }
+  }
+
+  private digTerrain(p: THREE.Vector3, mat: M, cr: boolean) {
+    const r = this.brushRadius(false);
+    if (p.length() < CORE_R + 2) { toast('Has llegado al núcleo de basalto'); return; }
+    const touched = this.world.sculpt({ x: p.x, y: p.y, z: p.z, r, add: false, mat: 0 });
+    for (const c of touched) this.remesh(c);
+    this.debris(p, MATS[mat].color, 12);
+    this.sfx.dig(MATS[mat].tool === 'pick');
+    // remove torches caught in the brush
+    for (const t of [...this.torches]) if (Math.hypot(t.x - p.x, t.y - p.y, t.z - p.z) < r + 0.3) this.removeTorch(t, !cr);
+    if (cr) return;
+    const held = this.inv.heldId();
+    const hd = item(held);
+    if (hd?.tool && (hd.tool.type === MATS[mat].tool)) { if (this.inv.wear()) toast('¡Tu herramienta se rompió!'); }
+    this.exhaustion += 0.05;
+    if (!canHarvest(mat, held)) { toast(`Necesitas un pico mejor para obtener ${MATS[mat].name.toLowerCase()}`); return; }
+    const drop = mineDrop(mat);
+    if (drop > 0) { this.give(drop, 1); }
+    if (mat === M.GRASS && Math.random() < 0.08) this.give(I.WHEAT, 1);
+    if (mat === M.STONE && Math.random() < 0.05) this.give(I.FLINT, 1);
+  }
+
+  private chop(t: any, cr: boolean) {
+    const info = TREE_INFO[t.type];
+    this.sfx.chop();
+    this.debris(new THREE.Vector3(t.x, t.y, t.z).addScaledVector(new THREE.Vector3(t.ux, t.uy, t.uz), 1), t.type === TT.ROCK ? 0x777777 : 0x6b4d2e, 6);
+    if (!cr) {
+      const held = item(this.inv.heldId());
+      t.hp -= held?.tool?.type === 'axe' || (held?.tool?.type === 'pick' && t.type === TT.ROCK) ? 2 : 1;
+      if (held?.tool) this.inv.wear();
+      if (t.hp > 0) return;
+    }
+    // felled
+    this.world.removedTrees.add(t.id);
+    const c = this.world.get(Math.floor(t.x / CHUNK), Math.floor(t.y / CHUNK), Math.floor(t.z / CHUNK));
+    if (c) this.remesh(c);
+    if (cr) return;
+    if (info.wood) this.give(M.WOOD, Math.max(1, Math.round(info.wood * t.scale)));
+    if (t.type === TT.OAK && Math.random() < 0.5) this.give(I.APPLE, 1 + (Math.random() < 0.3 ? 1 : 0));
+    if (t.type === TT.JUNGLE || t.type === TT.PALM) this.give(I.FIBER, 2);
+    if (t.type === TT.BERRY) this.give(I.BERRIES, 2 + (Math.random() * 3 | 0));
+    if (t.type === TT.ROCK) this.give(M.STONE, 3);
+    if (t.type === TT.DEAD) this.give(I.STICK, 2);
+    if (t.type === TT.CACTUS) this.give(I.FIBER, 1);
+  }
+
+  private attack(m: any) {
+    const cr = this.meta.mode === 'creative';
+    this.actCd = 0.45; this.swing = 1;
+    const hd = item(this.inv.heldId());
+    const dmg = cr ? 100 : hd?.tool ? hd.tool.dmg : 1.5;
+    const drops = this.mobs.hit(m, dmg, this.player.pos);
+    this.sfx.hit();
+    if (hd?.tool && !cr) this.inv.wear();
+    if (drops && !cr) for (const [id, n] of drops) this.give(id, n);
+  }
+
+  private eat(id: number, food: number, cr: boolean) {
+    if (!cr && this.hunger >= 20) { toast('No tienes hambre'); return; }
+    this.hunger = Math.min(20, this.hunger + food);
+    if (id === I.MEAT && Math.random() < 0.3) { toast('La carne cruda te sentó mal'); this.hunger = Math.max(0, this.hunger - 2); }
+    this.sfx.eat();
+    if (!cr) this.inv.consumeHeld();
+    toast(`Comiste: ${item(id)?.name}`);
+  }
+
+  give(id: number, n: number) {
+    const left = this.inv.add(id, n);
+    if (left < n) { toast(`+${n - left} ${item(id)?.name}`); this.sfx.pickup(); }
+    if (left > 0) toast('Inventario lleno');
+  }
+
+  // ------------------------------------------------------------------ torches & lights
+  addTorch(x: number, y: number, z: number, lamp = false) {
+    const g = new THREE.Group();
+    if (!lamp) {
+      const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.6, 5), new THREE.MeshLambertMaterial({ color: 0x6b4d2e }));
+      stick.position.y = 0.3; g.add(stick);
+      const flame = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb040 }));
+      flame.position.y = 0.66; flame.scale.y = 1.5; g.add(flame);
+    }
+    g.position.set(x, y, z);
+    g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tv.set(x, y, z).normalize());
+    this.torchGroup.add(g);
+    this.torches.push({ x, y, z, obj: g });
+  }
+
+  private removeTorch(t: Torch, refund: boolean) {
+    this.torchGroup.remove(t.obj);
+    this.torches.splice(this.torches.indexOf(t), 1);
+    if (refund) this.give(I.TORCH, 1);
+  }
+
+  private updateTorches(dt: number) {
+    const cam = this.camera.position;
+    const L = U.uL.value; let n = 0;
+    if (this.inv.heldId() === I.TORCH) { L[n++].set(cam.x, cam.y, cam.z, 9); }
+    const sorted = this.torches.map(t => ({ t, d: (t.x - cam.x) ** 2 + (t.y - cam.y) ** 2 + (t.z - cam.z) ** 2 })).sort((a, b) => a.d - b.d);
+    for (const { t, d } of sorted) {
+      if (n >= 8 || d > 70 * 70) break;
+      const fl = 10.5 + Math.sin(U.uTime.value * 9 + t.x) * 0.4 + Math.sin(U.uTime.value * 23 + t.z) * 0.25;
+      const up = tv.set(t.x, t.y, t.z).normalize();
+      L[n++].set(t.x + up.x * 0.7, t.y + up.y * 0.7, t.z + up.z * 0.7, fl);
+    }
+    U.uLN.value = n;
+  }
+
+  // ------------------------------------------------------------------ particles
+  private debris(p: THREE.Vector3, color: number, n: number) {
+    for (let i = 0; i < n; i++) {
+      if (this.pData.length >= 200) this.pData.shift();
+      const up = p.clone().normalize();
+      const v = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(4).addScaledVector(up, 3);
+      (this.pData as any).push({ p: p.clone(), v, life: 0.6 + Math.random() * 0.5, c: color });
+    }
+  }
+
+  private updateParticles(dt: number) {
+    const pos = this.particles.geometry.attributes.position as THREE.BufferAttribute;
+    const col = this.particles.geometry.attributes.color as THREE.BufferAttribute;
+    let i = 0;
+    for (const q of [...this.pData]) {
+      q.life -= dt;
+      if (q.life <= 0) { this.pData.splice(this.pData.indexOf(q), 1); continue; }
+      const up = tv.copy(q.p).normalize();
+      q.v.addScaledVector(up, -18 * dt);
+      q.p.addScaledVector(q.v, dt);
+      if (this.world.density(q.p.x, q.p.y, q.p.z) > 0) q.v.multiplyScalar(-0.2);
+      const c = (q as any).c as number;
+      pos.setXYZ(i, q.p.x, q.p.y, q.p.z);
+      col.setXYZ(i, ((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255);
+      i++;
+    }
+    this.particles.geometry.setDrawRange(0, i);
+    pos.needsUpdate = true; col.needsUpdate = true;
+  }
+
+  // ------------------------------------------------------------------ survival
+  private survival(dt: number) {
+    const p = this.player;
+    // hunger
+    const moving = p.vel.length() > 0.5 && p.grounded;
+    this.exhaustion += dt * (0.012 + (moving ? 0.01 : 0) + (this.input.c.sprint && moving ? 0.03 : 0));
+    if (this.exhaustion > 1) { this.exhaustion -= 1; this.hunger = Math.max(0, this.hunger - 1); }
+    if (this.hunger <= 0) { this.starveT += dt; if (this.starveT > 4) { this.starveT = 0; this.damage(1, 'Moriste de hambre'); } }
+    if (this.hunger >= 16 && this.health < 20) { this.regenT += dt; if (this.regenT > 3) { this.regenT = 0; this.health = Math.min(20, this.health + 1); this.exhaustion += 0.6; } }
+    // oxygen
+    if (p.headInWater) {
+      this.oxygen = Math.max(0, this.oxygen - dt / 1.5);
+      if (this.oxygen <= 0) { this.drownT += dt; if (this.drownT > 1) { this.drownT = 0; this.damage(2, 'Te ahogaste'); } }
+    } else this.oxygen = Math.min(10, this.oxygen + dt * 4);
+    this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2);
+    $('vignette').style.opacity = String(Math.max(this.hurtFlash, this.health <= 4 ? 0.35 + Math.sin(U.uTime.value * 4) * 0.15 : 0));
+  }
+
+  private onLand(speed: number) {
+    if (this.player.inWater) return;
+    if (speed > 6) this.sfx.step(false);
+    if (this.meta.mode === 'creative') return;
+    if (speed > 13) this.damage(Math.round((speed - 13) * 0.9), 'Caíste desde muy alto');
+  }
+
+  damage(n: number, why: string, from?: THREE.Vector3) {
+    if (this.meta.mode === 'creative' || this.health <= 0 || n <= 0) return;
+    this.health -= n; this.hurtFlash = 1; this.sfx.hurt();
+    if (from) this.player.vel.add(this.player.pos.clone().sub(from).normalize().multiplyScalar(6)).addScaledVector(this.player.up, 3);
+    if (this.health <= 0) {
+      this.health = 0;
+      this.paused = true; this.input.release();
+      $('deathWhy').textContent = why;
+      show('death');
+    }
+  }
+
+  respawn() {
+    hide('death');
+    this.health = 20; this.hunger = 20; this.oxygen = 10;
+    this.player.spawnAt(this.spawn);
+    this.streamChunks(true);
+    while (this.queue.length) this.buildNext();
+    this.dropToGround();
+    this.paused = false;
+  }
+
+  // ------------------------------------------------------------------ HUD
+  private bindHUD() {
+    this.input.bindButton($('bJump'), 'jump');
+    this.input.bindButton($('bDown'), 'down');
+    this.input.bindButton($('bDig'), 'dig');
+    this.input.bindButton($('bUse'), 'use');
+    $('bFly').addEventListener('click', () => this.toggleFly());
+    $('bCam').addEventListener('click', () => this.cycleCamera());
+    window.addEventListener('keydown', e => { if (e.code === 'F5' || e.code === 'KeyV') { e.preventDefault(); if (this.running) this.cycleCamera(); } });
+    window.addEventListener('keydown', e => {
+      if (!this.running) return;
+      if (e.code.startsWith('Digit')) { const n = +e.code.slice(5) - 1; if (n >= 0 && n < 9) { this.inv.sel = n; this.renderHotbar(); } }
+    });
+    window.addEventListener('wheel', e => { if (!this.running || this.paused) return; this.inv.sel = (this.inv.sel + (e.deltaY > 0 ? 1 : 8)) % 9; this.renderHotbar(); });
+  }
+
+  renderHotbar() {
+    const hb = $('hotbar');
+    hb.innerHTML = this.inv.slots.slice(0, 9).map((s, i) => slotHTML(s, i === this.inv.sel ? 'sel' : '')).join('');
+    Array.from(hb.children).forEach((el, i) => {
+      const pick = (e: Event) => { e.preventDefault(); e.stopPropagation(); this.inv.sel = i; this.renderHotbar(); this.sfx.ui(); const s = this.inv.slots[i]; if (s) toast(item(s.id)?.name ?? ''); };
+      el.addEventListener('touchstart', pick, { passive: false });
+      el.addEventListener('mousedown', pick);
+    });
+  }
+
+  private hudT = 0;
+  private updateHUD(dt: number) {
+    this.hudT -= dt;
+    const p = this.player;
+    const alt = p.altitude();
+    // orbit banner
+    const space = alt > ATMO_H;
+    if (space !== this.spaceShown) { this.spaceShown = space; $('space').classList.toggle('hidden', !space); if (space) this.sfx.whoosh(); }
+    if (space) $('space').textContent = `🚀 En el espacio · ${(alt / 1000).toFixed(2)} km sobre el mar · ${(p.vel.length() * 3.6).toFixed(0)} km/h`;
+    if (this.hudT > 0) return;
+    this.hudT = 0.25;
+    const r = p.pos.length();
+    const s = this.world.terrain.surface(p.pos.x / r, p.pos.y / r, p.pos.z / r);
+    const lon = Math.atan2(p.pos.z, p.pos.x);
+    const a = (this.time / DAY_LENGTH) * Math.PI * 2;
+    let hour = 12 + ((a - lon) / (Math.PI * 2)) * 24; hour = ((hour % 24) + 24) % 24;
+    const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60);
+    const lat = Math.asin(p.pos.y / r) * 180 / Math.PI, lonD = lon * 180 / Math.PI;
+    $('info').innerHTML = `<b>${BIOME_NAMES[s.biome]}</b><br/>Altitud ${alt.toFixed(0)} m · ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}<br/>` +
+      `${Math.abs(lat).toFixed(1)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lonD).toFixed(1)}°${lonD >= 0 ? 'E' : 'O'}` +
+      (this.settings.fps ? `<br/>${this.fps} FPS · ${this.world.chunks.size} chunks` : '') +
+      (p.flying ? `<br/>✈ Volando${this.mod.ultra ? ' ULTRA x' + this.mod.flySpeed : ''}` : '');
+    if (this.meta.mode === 'survival') {
+      const icons = (v: number, cls: string, max = 10) => { let h = ''; for (let i = 0; i < max; i++) { const x = v - i * 2; h += `<span class="${cls} ${x >= 2 ? '' : x >= 1 ? 'half' : 'empty'}"></span>`; } return h; };
+      $('hearts').innerHTML = icons(this.health, 'heart');
+      $('foods').innerHTML = icons(this.hunger, 'food');
+      $('bubbles').innerHTML = p.headInWater || this.oxygen < 10 ? icons(this.oxygen * 2, 'bub') : '';
+    }
+    $('bDown').style.display = p.flying || p.inWater ? 'flex' : 'none';
+  }
+
+  // ------------------------------------------------------------------ inventory screens
+  openInventory(tab?: string) {
+    if (!this.running) return;
+    this.paused = true; this.input.release();
+    const cr = this.meta.mode === 'creative';
+    const tabs = cr ? [['mat', 'Materiales'], ['tools', 'Herramientas'], ['misc', 'Objetos y comida'], ['bag', 'Mochila']] : [['bag', 'Mochila'], ['craft', 'Fabricar']];
+    const cur = tab ?? tabs[0][0];
+    $('invTitle').textContent = cr ? 'Creativo' : 'Inventario';
+    $('invTabs').innerHTML = tabs.map(([k, n]) => `<button data-t="${k}" class="${k === cur ? 'on' : ''}">${n}</button>`).join('');
+    $('invTabs').querySelectorAll('button').forEach(b => b.addEventListener('click', () => this.openInventory((b as HTMLElement).dataset.t)));
+    const body = $('invBody');
+    const hotbarStrip = () => `<div class="hint">Barra rápida (toca para elegir el hueco de destino):</div><div class="grid" id="ihb">${this.inv.slots.slice(0, 9).map((s, i) => slotHTML(s, i === this.inv.sel ? 'sel' : '')).join('')}</div>`;
+    if (cur === 'bag') {
+      body.innerHTML = `<div class="cols"><div>${hotbarStrip()}<div class="hint" style="margin-top:12px">Mochila (toca dos huecos para intercambiarlos):</div><div class="grid" id="ibag">${this.inv.slots.slice(9).map(s => slotHTML(s)).join('')}</div></div>${cr ? '' : `<div><div class="hint">Fabricar rápido</div>${this.recipesHTML(true)}</div>`}</div>`;
+      let picked = -1;
+      const all = [...Array.from($('ihb').children), ...Array.from($('ibag').children)];
+      all.forEach((el, idx) => el.addEventListener('click', () => {
+        if (picked < 0) { picked = idx; el.classList.add('pick'); if (idx < 9) this.inv.sel = idx; }
+        else { if (picked !== idx) this.inv.swap(picked, idx); picked = -1; this.openInventory('bag'); }
+      }));
+      this.bindRecipes();
+    } else if (cur === 'craft') {
+      body.innerHTML = this.recipesHTML(false); this.bindRecipes();
+    } else {
+      const ids = [...ITEMS.keys()].filter(id => cur === 'mat' ? !!item(id)!.mat : cur === 'tools' ? !!item(id)!.tool : !item(id)!.mat && !item(id)!.tool);
+      body.innerHTML = `${hotbarStrip()}<div class="hint" style="margin-top:12px">Toca un objeto para ponerlo en el hueco seleccionado:</div><div class="grid" id="ipal">${ids.map(id => slotHTML({ id, n: 1 })).join('')}</div>`;
+      Array.from($('ihb').children).forEach((el, i) => el.addEventListener('click', () => { this.inv.sel = i; this.openInventory(cur); }));
+      Array.from($('ipal').children).forEach((el, i) => el.addEventListener('click', () => {
+        const id = ids[i]; const d = item(id)!;
+        this.inv.slots[this.inv.sel] = { id, n: d.stack, d: d.tool?.dur };
+        this.inv.onChange?.(); this.sfx.ui(); toast(d.name);
+        this.inv.sel = (this.inv.sel + 1) % 9;
+        this.openInventory(cur);
+      }));
+    }
+    show('inv');
+  }
+
+  private recipesHTML(compact: boolean): string {
+    return RECIPES.map((r, i) => {
+      const ok = r.need.every(([id, n]) => this.inv.count(id) >= n);
+      if (compact && !ok) return '';
+      const need = r.need.map(([id, n]) => `<span><img src="${itemIcon(id)}"/> ${n} ${item(id)?.name}</span>`).join(' + ');
+      return `<div class="recipe ${ok ? '' : 'no'}"><img src="${itemIcon(r.out)}" width="36"/><b>${r.n > 1 ? r.n + '× ' : ''}${item(r.out)?.name}</b><div class="need">${need}${r.station === 'furnace' ? ' <small>🔥</small>' : ''}</div><button data-r="${i}" ${ok ? '' : 'disabled'}>Crear</button></div>`;
+    }).join('') || '<div class="hint">Aún no puedes fabricar nada. Tala árboles (mantén pulsado sobre el tronco) para conseguir madera.</div>';
+  }
+
+  private bindRecipes() {
+    $('invBody').querySelectorAll<HTMLElement>('button[data-r]').forEach(b => b.addEventListener('click', () => {
+      const r = RECIPES[+b.dataset.r!];
+      if (!r.need.every(([id, n]) => this.inv.count(id) >= n)) return;
+      for (const [id, n] of r.need) this.inv.remove(id, n);
+      this.give(r.out, r.n);
+      const tab = $('invTabs').querySelector('.on') as HTMLElement | null;
+      this.openInventory(tab?.dataset.t);
+    }));
+  }
+
+  closeOverlay() { this.paused = false; }
+
+  // ------------------------------------------------------------------ mod menu (creative only)
+  openMod() {
+    if (this.meta.mode !== 'creative') return;
+    this.paused = true; this.input.release();
+    const m = this.mod;
+    const tog = (k: keyof typeof m, label: string, sub = '') => `<div class="set"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><button class="tog ${m[k] ? 'on' : ''}" data-k="${k}"></button></div>`;
+    const rng = (k: keyof typeof m, label: string, min: number, max: number, step: number) => `<div class="set"><span>${label}<small id="mv_${k}">${m[k]}</small></span><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${m[k]}"/></div>`;
+    const biomeChips: [string, Biome[]][] = [['🏜 Desierto', [Biome.DESERT]], ['🌴 Selva', [Biome.JUNGLE]], ['🌲 Taiga', [Biome.TAIGA]], ['❄ Tundra', [Biome.TUNDRA]],
+      ['⛰ Montañas', [Biome.MOUNTAIN, Biome.SNOW_PEAK]], ['🌾 Pradera', [Biome.PLAINS]], ['🌳 Bosque', [Biome.FOREST, Biome.BIRCH]], ['🦒 Sabana', [Biome.SAVANNA]], ['🐸 Pantano', [Biome.SWAMP]], ['🏖 Playa', [Biome.BEACH]], ['🌊 Océano', [Biome.OCEAN, Biome.DEEP_OCEAN]]];
+    $('modBody').innerHTML = `
+      <button class="bigfly ${m.ultra ? 'on' : ''}" id="mUltra">${m.ultra ? '✅ VUELO ULTRA ACTIVADO' : '🚀 VOLAR ULTRA RÁPIDO'}</button>
+      <div class="hint">Vuela hacia arriba para salir de la atmósfera y ver el planeta entero desde el espacio.</div>
+      ${rng('flySpeed', 'Velocidad de vuelo (x)', 2, 500, 1)}
+      <div class="modsec">Movimiento</div>
+      ${tog('noclip', 'Atravesar paredes', 'Mientras vuelas')}
+      ${rng('walk', 'Velocidad al caminar', 1, 6, 0.5)}
+      ${rng('jump', 'Súper salto', 1, 10, 0.5)}
+      ${rng('gravity', 'Gravedad', 0.1, 2, 0.1)}
+      <div class="modsec">Construcción</div>
+      ${rng('brush', 'Tamaño del pincel', 1, 10, 0.5)}
+      ${tog('instant', 'Excavar instantáneo')}
+      <div class="chips"><button id="mBomb">💥 Explosión</button><button id="mHill">⛰ Crear colina</button><button id="mPillar">🗼 Torre de piedra</button><button id="mCrater">🕳 Cráter enorme</button></div>
+      <div class="modsec">Mundo</div>
+      ${tog('night', 'Visión nocturna')}
+      ${tog('freeze', 'Congelar la hora')}
+      <div class="set"><span>Hora del día<small id="mvHour"></small></span><input type="range" id="mHour" min="0" max="24" step="0.25"/></div>
+      ${tog('mobs', 'Criaturas', 'Aparición de animales y sombras')}
+      <div class="chips"><button id="mKill">☠ Eliminar criaturas</button><button id="mSpawnW">🐑 Generar lanudo</button><button id="mSpawnS">👤 Generar sombra</button></div>
+      <div class="modsec">Teletransporte</div>
+      <div class="chips"><button id="mOrbit">🛰 Órbita</button><button id="mSpawn">🏠 Punto de inicio</button><button id="mAnti">🌍 Antípoda</button><button id="mNorth">🧭 Polo norte</button><button id="mSouth">🧭 Polo sur</button></div>
+      <div class="chips" style="margin-top:6px">${biomeChips.map(([n], i) => `<button data-b="${i}">${n}</button>`).join('')}</div>
+      <div class="modsec">Objetos</div>
+      <div class="chips"><button id="mFull">📦 Llenar mochila</button><button id="mDia">💎 Kit de diamante</button></div>`;
+    const body = $('modBody');
+    body.querySelectorAll<HTMLElement>('.tog[data-k]').forEach(b => b.addEventListener('click', () => {
+      const k = b.dataset.k as keyof typeof m; (m as any)[k] = !m[k]; b.classList.toggle('on', !!m[k]); this.applyMods(); this.sfx.ui();
+    }));
+    body.querySelectorAll<HTMLInputElement>('input[data-k]').forEach(r => r.addEventListener('input', () => {
+      const k = r.dataset.k as keyof typeof m; (m as any)[k] = +r.value; $('mv_' + k).textContent = r.value; this.applyMods();
+    }));
+    $('mUltra').addEventListener('click', () => {
+      m.ultra = !m.ultra;
+      if (m.ultra) { this.player.flying = true; this.player.vel.addScaledVector(this.player.up, 30); }
+      this.applyMods(); this.sfx.whoosh(); this.openMod();
+      if (m.ultra) { hide('mod'); this.paused = false; toast('🚀 Vuelo ultra: mira hacia arriba y avanza'); }
+    });
+    const hr = $<HTMLInputElement>('mHour');
+    const lon = Math.atan2(this.player.pos.z, this.player.pos.x);
+    const curHour = ((12 + (((this.time / DAY_LENGTH) * Math.PI * 2 - lon) / (Math.PI * 2)) * 24) % 24 + 24) % 24;
+    hr.value = String(curHour); $('mvHour').textContent = curHour.toFixed(1) + ' h';
+    hr.addEventListener('input', () => { const h = +hr.value; this.time = (((h - 12) / 24) * Math.PI * 2 + lon) / (Math.PI * 2) * DAY_LENGTH; $('mvHour').textContent = h.toFixed(1) + ' h'; });
+    const tp = (p: THREE.Vector3 | null, msg: string) => {
+      if (!p) { toast('No encontré ese lugar'); return; }
+      this.player.spawnAt(p); this.player.flying = true; this.applyMods();
+      if (p.length() < SEA_R + 200) { this.streamChunks(true); for (let i = 0; i < 200 && this.queue.length; i++) this.buildNext(); this.dropToGround(); }
+      hide('mod'); this.paused = false; toast(msg); this.sfx.whoosh();
+    };
+    $('mOrbit').addEventListener('click', () => { const p = this.player.pos.clone().setLength(SEA_R + 1400); this.player.spawnAt(p); this.player.pitch = -1.4; this.player.flying = true; m.ultra = true; this.applyMods(); hide('mod'); this.paused = false; toast('🛰 En órbita: mira el planeta'); });
+    $('mSpawn').addEventListener('click', () => tp(this.spawn.clone(), 'Punto de inicio'));
+    $('mAnti').addEventListener('click', () => tp(this.findBiomeSpot([Biome.PLAINS, Biome.FOREST, Biome.DESERT, Biome.SAVANNA, Biome.JUNGLE, Biome.TAIGA, Biome.BEACH, Biome.MOUNTAIN, Biome.TUNDRA, Biome.BIRCH, Biome.SWAMP], Date.now() % 9999, this.player.pos.clone().negate()), 'Al otro lado del planeta'));
+    $('mNorth').addEventListener('click', () => tp(this.findBiomeSpot([Biome.TUNDRA, Biome.SNOW_PEAK, Biome.FROZEN_OCEAN, Biome.TAIGA], 7, new THREE.Vector3(0, 1, 0)), 'Polo norte'));
+    $('mSouth').addEventListener('click', () => tp(this.findBiomeSpot([Biome.TUNDRA, Biome.SNOW_PEAK, Biome.FROZEN_OCEAN, Biome.TAIGA], 9, new THREE.Vector3(0, -1, 0)), 'Polo sur'));
+    body.querySelectorAll<HTMLElement>('button[data-b]').forEach(b => b.addEventListener('click', () => {
+      const [n, bs] = biomeChips[+b.dataset.b!];
+      tp(this.findBiomeSpot(bs, (Date.now() % 99991) + 1, this.player.pos), n);
+    }));
+    const atTarget = () => this.target.kind !== 'none' ? this.target.p.clone() : this.player.pos.clone().addScaledVector(this.player.lookDir(new THREE.Vector3()), 8);
+    const big = (r: number, add: boolean, mat = M.STONE, at?: THREE.Vector3) => { const c = at ?? atTarget(); const t = this.world.sculpt({ x: c.x, y: c.y, z: c.z, r, add, mat }); for (const ch of t) this.remesh(ch); };
+    $('mBomb').addEventListener('click', () => { big(6, false); this.sfx.splash(); hide('mod'); this.paused = false; });
+    $('mCrater').addEventListener('click', () => { big(16, false); hide('mod'); this.paused = false; });
+    $('mHill').addEventListener('click', () => { const c = atTarget(); big(9, true, M.GRASS, c.addScaledVector(c.clone().normalize(), -4)); hide('mod'); this.paused = false; });
+    $('mPillar').addEventListener('click', () => { const c = atTarget(); const up = c.clone().normalize(); for (let i = 0; i < 12; i++) big(1.6, true, M.STONE, c.clone().addScaledVector(up, i * 1.5)); hide('mod'); this.paused = false; });
+    $('mKill').addEventListener('click', () => { this.mobs.clear(); toast('Criaturas eliminadas'); });
+    $('mSpawnW').addEventListener('click', () => { const s = this.mobs.findSpot(this.player.pos, 4, 8); if (s) this.mobs.spawn(MobType.WOOLY, s); });
+    $('mSpawnS').addEventListener('click', () => { const s = this.mobs.findSpot(this.player.pos, 6, 10); if (s) this.mobs.spawn(MobType.SHADE, s); });
+    $('mFull').addEventListener('click', () => { for (const id of ITEMS.keys()) if (item(id)!.mat) this.inv.add(id, 99); toast('Mochila llena'); });
+    $('mDia').addEventListener('click', () => { for (const id of [I.DPICK, I.DAXE, I.DSHOVEL, I.DSWORD]) this.inv.add(id, 1); toast('Kit de diamante'); });
+    show('mod');
+  }
+}
+
+function tick() { return new Promise<void>(r => setTimeout(r, 0)); }
+
+/** Ray vs. tree axis capsule; returns distance or -1. */
+function rayTree(o: THREE.Vector3, d: THREE.Vector3, t: any, r: number, h: number): number {
+  // sample along the ray (cheap & robust for short reach)
+  for (let s = 0; s < 14; s += 0.15) {
+    const x = o.x + d.x * s - t.x, y = o.y + d.y * s - t.y, z = o.z + d.z * s - t.z;
+    const along = x * t.ux + y * t.uy + z * t.uz;
+    if (along < -0.3 || along > h) continue;
+    const px = x - t.ux * along, py = y - t.uy * along, pz = z - t.uz * along;
+    if (px * px + py * py + pz * pz < r * r) return s;
+  }
+  return -1;
+}
+

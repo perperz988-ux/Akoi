@@ -1,0 +1,163 @@
+// DOM: HUD, title/world screens, pause, settings, inventory/crafting, creative palette, mod menu, death.
+import { itemIcon } from './textures';
+import { item } from './items';
+import type { Slot } from './inventory';
+
+export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+export function buildDOM(root: HTMLElement) {
+  root.innerHTML = `
+<div id="hud" class="hidden">
+  <div id="cross"></div>
+  <svg id="digring" viewBox="0 0 46 46"><circle cx="23" cy="23" r="19" fill="none" stroke="rgba(255,255,255,.15)" stroke-width="4"/><circle id="digarc" cx="23" cy="23" r="19" fill="none" stroke="#fff" stroke-width="4" stroke-dasharray="119.4" stroke-dashoffset="119.4" transform="rotate(-90 23 23)" stroke-linecap="round"/></svg>
+  <div id="target"></div>
+  <div id="info"></div>
+  <div id="space" class="hidden"></div>
+  <div id="topbtns">
+    <button class="tbtn" id="bCam" title="Cámara">👁</button>
+    <button class="tbtn" id="bFly" title="Volar">🕊️</button>
+    <button class="tbtn mod" id="bMod">MOD</button>
+    <button class="tbtn" id="bInv">🎒</button>
+    <button class="tbtn" id="bPause">⏸</button>
+  </div>
+  <div id="bars"><div class="bar" id="hearts"></div><div class="bar" id="bubbles"></div><div class="bar" id="foods"></div></div>
+  <div id="hotbar"></div>
+  <div id="joyhint"></div>
+  <div id="joy"><div id="knob"></div></div>
+  <div id="rbtns">
+    <div class="rb" id="bJump">⤒</div>
+    <div class="rb" id="bDown">⤓</div>
+    <div class="rb" id="bDig">⛏</div>
+    <div class="rb" id="bUse">✋</div>
+  </div>
+  <div id="toast"></div>
+  <div id="vignette"></div>
+  <div id="waterfx"></div>
+</div>
+
+<div id="title" class="screen">
+  <div>
+    <h1 class="logo">ORBIA</h1>
+    <div class="sub">UN PLANETA ENTERO EN TU MANO</div>
+    <div class="panel">
+      <button class="btn primary" id="tPlay">▶ Jugar</button>
+      <button class="btn" id="tChar">👤 Personaje y skins</button>
+      <button class="btn" id="tSettings">⚙ Ajustes</button>
+      <div class="hint" style="text-align:center">Mundo esférico real · Supervivencia y Creativo</div>
+    </div>
+  </div>
+</div>
+
+<div id="worlds" class="screen hidden"><div class="panel">
+  <h2>Mundos <button class="close" data-close="worlds">✕</button></h2>
+  <div id="wlist"></div>
+  <button class="btn primary" id="wNew">＋ Crear mundo nuevo</button>
+</div></div>
+
+<div id="newworld" class="screen hidden"><div class="panel">
+  <h2>Nuevo mundo <button class="close" data-close="newworld">✕</button></h2>
+  <label class="f">Nombre</label><input type="text" id="nwName" value="Mi planeta" maxlength="28" />
+  <label class="f">Semilla (opcional)</label><input type="text" id="nwSeed" placeholder="aleatoria" maxlength="24" />
+  <label class="f">Modo de juego</label>
+  <div class="seg" id="nwMode">
+    <button data-m="survival" class="on">Supervivencia<small>Vida, hambre, recolecta y fabrica</small></button>
+    <button data-m="creative">Creativo<small>Todo ilimitado + MOD menu</small></button>
+  </div>
+  <button class="btn primary" id="nwGo" style="margin-top:16px">Crear planeta</button>
+</div></div>
+
+<div id="settings" class="screen hidden"><div class="panel">
+  <h2>Ajustes <button class="close" data-close="settings">✕</button></h2>
+  <div class="set"><span>Distancia de visión<small id="sRDv"></small></span><input type="range" id="sRD" min="48" max="160" step="16" /></div>
+  <div class="set"><span>Calidad gráfica<small id="sQv"></small></span><input type="range" id="sQ" min="0" max="2" step="1" /></div>
+  <div class="set"><span>Sensibilidad<small id="sSv"></small></span><input type="range" id="sS" min="0.3" max="2.5" step="0.1" /></div>
+  <div class="set"><span>Campo de visión<small id="sFv"></small></span><input type="range" id="sF" min="60" max="100" step="5" /></div>
+  <div class="set"><span>Volumen<small id="sVv"></small></span><input type="range" id="sV" min="0" max="1" step="0.1" /></div>
+  <div class="set"><span>Hierba y flores<small>Desactívala en teléfonos lentos</small></span><button class="tog" id="sG"></button></div>
+  <div class="set"><span>Mostrar FPS</span><button class="tog" id="sFps"></button></div>
+</div></div>
+
+<div id="character" class="screen hidden"><div class="panel">
+  <h2>Personaje <button class="close" data-close="character">✕</button></h2>
+  <div class="cols">
+    <div style="flex:0 0 auto;text-align:center">
+      <div style="display:flex;gap:10px;justify-content:center"><img id="chFront" class="skinimg" /><img id="chBack" class="skinimg" /></div>
+      <div class="hint">Frente · Espalda</div>
+    </div>
+    <div>
+      <label class="f">Tu nombre</label>
+      <input type="text" id="chName" maxlength="16" placeholder="Jugador" />
+      <label class="f">Tus skins <small style="opacity:.6">(toca una para usarla)</small></label>
+      <div class="skins" id="chSkins"></div>
+      <button class="btn primary" id="chUpload">⬆ Subir mi skin (PNG 64×64)</button>
+      <input type="file" id="chFile" accept="image/png" multiple class="hidden" />
+      <div class="hint">Usa cualquier skin con el formato estándar de 64×64 (o 64×32) píxeles. Se guardan en este dispositivo.</div>
+    </div>
+  </div>
+</div></div>
+
+<div id="pause" class="screen hidden"><div class="panel" style="width:min(88vw,420px)">
+  <h2>Pausa <button class="close" data-close="pause">✕</button></h2>
+  <button class="btn primary" id="pResume">Continuar</button>
+  <label class="f">Modo de juego</label>
+  <div class="seg" id="pMode"><button data-m="survival">Supervivencia</button><button data-m="creative">Creativo</button></div>
+  <button class="btn" id="pChar">👤 Personaje y skins</button>
+  <button class="btn" id="pSettings">⚙ Ajustes</button>
+  <button class="btn" id="pHelp">❔ Controles</button>
+  <button class="btn danger" id="pQuit">Guardar y salir</button>
+</div></div>
+
+<div id="help" class="screen hidden"><div class="panel">
+  <h2>Controles <button class="close" data-close="help">✕</button></h2>
+  <p class="hint" style="font-size:14px;opacity:.9;line-height:1.6">
+  <b>Teléfono:</b> joystick a la izquierda (empújalo al borde para correr) · desliza a la derecha para mirar ·
+  <b>toca</b> para colocar/usar/atacar · <b>mantén</b> para excavar · ⤒ saltar/nadar/subir · ⤓ bajar ·
+  doble toque en ⤒ para volar (creativo).<br/>
+  <b>PC:</b> WASD, ratón, clic izq. excavar, clic der. colocar, Espacio, C bajar, F volar, V cámara, E inventario, M mod menu, 1-9 barra.<br/><b>👁</b> cambia entre primera persona, tercera persona y vista frontal para ver tu skin.<br/>
+  <b>El planeta es redondo:</b> la gravedad apunta al centro. Camina en línea recta y darás la vuelta al mundo.
+  Excava esferas de terreno y construye esculpiendo materiales.</p>
+</div></div>
+
+<div id="inv" class="screen hidden"><div class="panel">
+  <h2><span id="invTitle">Inventario</span> <button class="close" data-close="inv">✕</button></h2>
+  <div class="tabs" id="invTabs"></div>
+  <div id="invBody"></div>
+</div></div>
+
+<div id="mod" class="screen hidden"><div class="panel">
+  <h2><span>⚡ MOD MENU</span> <button class="close" data-close="mod">✕</button></h2>
+  <div id="modBody"></div>
+</div></div>
+
+<div id="death" class="screen hidden" style="background:rgba(80,0,0,.55)"><div class="panel" style="width:min(88vw,380px);text-align:center">
+  <h2 style="justify-content:center">Has muerto</h2>
+  <div class="hint" id="deathWhy"></div>
+  <button class="btn primary" id="dRespawn">Reaparecer</button>
+  <button class="btn" id="dQuit">Salir al menú</button>
+</div></div>
+
+<div id="loading" class="screen hidden"><div style="font-size:22px;font-weight:800;letter-spacing:3px">ORBIA</div><div id="loadMsg" class="hint">Formando el planeta…</div><div class="bar2"><i id="loadBar"></i></div></div>
+<div id="rotate">📱↻<br/>Gira el teléfono en horizontal para jugar</div>
+`;
+  document.querySelectorAll<HTMLElement>('[data-close]').forEach(b => b.addEventListener('click', () => $(b.dataset.close!).classList.add('hidden')));
+}
+
+export function slotHTML(s: Slot | null, cls = ''): string {
+  if (!s) return `<div class="slot ${cls}"></div>`;
+  const d = item(s.id);
+  const dur = d?.tool && s.d !== undefined ? `<div class="dur"><i style="width:${(s.d / d.tool.dur) * 100}%;background:hsl(${(s.d / d.tool.dur) * 120},80%,50%)"></i></div>` : '';
+  return `<div class="slot ${cls}" title="${d?.name ?? ''}"><img src="${itemIcon(s.id)}" />${s.n > 1 ? `<span class="n">${s.n}</span>` : ''}${dur}</div>`;
+}
+
+let lastToast = '';
+export function toast(msg: string) {
+  if (msg === lastToast) return;
+  lastToast = msg; setTimeout(() => { if (lastToast === msg) lastToast = ''; }, 1200);
+  const t = $('toast');
+  const d = document.createElement('div'); d.textContent = msg; t.appendChild(d);
+  while (t.children.length > 4) t.firstChild?.remove();
+  setTimeout(() => d.remove(), 2700);
+}
+
+export function show(id: string) { $(id).classList.remove('hidden'); }
+export function hide(id: string) { $(id).classList.add('hidden'); }
