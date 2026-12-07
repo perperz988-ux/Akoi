@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbia</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&family=Nunito:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a game's front door, an illustrated space poster
+   IDEA a mission poster for a small planet: the planet, its moon and the rocket route between them
+   PICTURE a large drawn planet with turning continents, clouds and glow, the cratered moon and a dashed rocket arc
+   COLOUR deep space ground, ocean blue, planet green as the action colour, moon silver
+   TYPE Fredoka (round, game lettering) + Nunito
+   LAYOUT laptop: title and Jugar in the quiet left of the sky, planet filling the right; phone: title, planet, buttons */
+:root{color-scheme:dark;--bg:#080b12;--ink:#eef3fb;--soft:#a9b6c9;--sea:#2f7fd8;--land:#7bd35b;--land2:#4c9e3a;--moon:#c9ccd3;--line:#1e2635;--card:#0f1522}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:17px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+a{color:inherit}
+h1,h2,h3{font-family:Fredoka,Nunito,sans-serif;line-height:1.05;letter-spacing:-.02em;margin:0;text-wrap:balance}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px max(5vw,16px);position:relative;z-index:2}
+.logo{display:flex;align-items:center;gap:10px;font:700 24px Fredoka,sans-serif;text-decoration:none}
+.logo svg{width:32px;height:32px}
+nav .sp{flex:1}
+nav a.l{text-decoration:none;color:var(--soft);font-weight:700;padding:10px 8px}
+nav a.l:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:48px;padding:0 22px;border-radius:14px;font:700 18px Fredoka,sans-serif;text-decoration:none;border:2px solid transparent;transition:transform .12s,background .12s}
+.btn:active{transform:translateY(2px)}
+.btn:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.play{background:var(--land);color:#0b1a08;box-shadow:0 5px 0 var(--land2)}
+.play:hover{background:#8fe36e}
+.play.big{min-height:64px;padding:0 38px;font-size:26px;border-radius:18px;box-shadow:0 7px 0 var(--land2)}
+.ghost{border-color:#3a4760;color:var(--ink)}
+.ghost:hover{background:#151d2d}
+.play svg,.ghost svg{width:22px;height:22px}
+.hero{position:relative;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);align-items:center;gap:24px;max-width:1240px;margin:0 auto;padding:clamp(8px,3vw,40px) max(5vw,16px) clamp(32px,5vw,72px)}
+.hero h1{font-size:clamp(64px,10vw,124px);font-weight:700}
+.hero p{font-size:clamp(18px,2vw,21px);color:var(--soft);max-width:30em;margin:18px 0 30px}
+.cta{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.note{font-size:14px;color:var(--soft);margin-top:16px}
+.fig{position:relative;aspect-ratio:1/1;max-height:640px;width:100%}
+.fig svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.stars{position:absolute;inset:0;z-index:0;pointer-events:none}
+.stars svg{width:100%;height:100%}
+.hero>*:not(.stars){position:relative;z-index:1}
+.feat{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:center;margin-top:clamp(40px,6vw,80px)}
+.feat:first-of-type{margin-top:24px}
+.feat.r .shot{order:2}
+.shot{border-radius:18px;overflow:hidden;border:1px solid var(--line);background:#000;aspect-ratio:16/9}
+.shot img{display:block;width:100%;height:100%;object-fit:cover}
+.feat h3{font-size:clamp(28px,3.4vw,40px);margin-bottom:12px}
+.feat p{color:var(--soft);margin:0 0 10px;max-width:34em}
+.feat ul{margin:8px 0 0;padding-left:20px;color:var(--soft)}
+.feat li{margin:4px 0}
+.sec h2{font-size:clamp(34px,4.5vw,52px)}
+.sec .lead{color:var(--soft);margin:12px 0 0;max-width:38em}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:16px;margin-top:28px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px}
+.card svg{width:40px;height:40px;margin-bottom:10px}
+.card h3{font-size:22px;margin-bottom:6px}
+.card p{margin:0;color:var(--soft);font-size:16px}
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:28px}
+table{width:100%;border-collapse:collapse;font-size:16px}
+td{padding:9px 6px;border-top:1px solid var(--line);vertical-align:top}
+td:first-child{white-space:nowrap;padding-right:16px}
+kbd{display:inline-block;font:700 14px Nunito,sans-serif;background:#1a2232;border:1px solid #33405a;border-bottom-width:3px;border-radius:7px;padding:1px 8px;margin:1px 2px}
+.apk{background:var(--sea);color:#fff}
+.apk .wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center}
+.apk h2{font-size:clamp(30px,4vw,46px)}
+.apk p{margin:10px 0 0;max-width:36em;color:#e4efff}
+.apk .ghost{border-color:#fff;color:#fff}
+.apk .ghost:hover{background:#2468b8}
+.end{text-align:center}
+.end h2{font-size:clamp(36px,5vw,60px);margin-bottom:24px}
+footer{border-top:1px solid var(--line);color:var(--soft);font-size:14px;padding:22px max(5vw,16px);display:flex;flex-wrap:wrap;gap:8px 24px;justify-content:space-between}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}.fig{max-width:520px;margin:0 auto}.feat,.feat.r{grid-template-columns:minmax(0,1fr)}.feat.r .shot{order:0}.ctl{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){nav a.l{display:none}.hero{gap:8px}.cta .btn{flex:1 1 100%}.apk .wrap{grid-template-columns:minmax(0,1fr)}td:first-child{white-space:normal}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<nav>
+  <a class="logo" href="#inicio"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="#2f7fd8"/><path d="M6 12c4-3 7 1 10-1s3-5 7-3 3 6 1 8-6 0-8 3-1 7-5 7-7-4-6-7 0-4 1-7z" fill="#7bd35b"/></svg>Orbia</a>
+  <span class="sp"></span>
+  <a class="l" href="#mundo">El juego</a>
+  <a class="l" href="#controles">Controles</a>
+  <a class="l" href="#android">Android</a>
+  <a class="btn play" href="juego.html">Jugar</a>
+</nav>
+
+<header class="hero" id="inicio">
+  <div class="stars" aria-hidden="true"><svg id="sky"></svg></div>
+  <div>
+    <h1>Orbia</h1>
+    <p>Un planeta redondo entero hecho de tierra, roca y agua. Explóralo, construye, sobrevive y vuela hasta la Luna.</p>
+    <div class="cta">
+      <a class="btn play big" href="juego.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>Jugar</a>
+      <a class="btn ghost" href="#android"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 20h16" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>App para Android</a>
+    </div>
+    <div class="note">Gratis. Se juega en el navegador del móvil o del ordenador, sin instalar nada.</div>
+  </div>
+  <div class="fig" aria-label="Dibujo del planeta Orbia con su luna y un cohete"><svg id="art" viewBox="0 0 600 600"></svg></div>
+</header>
+
+<section class="band" id="mundo">
+  <div class="wrap sec">
+    <h2>Un mundo que puedes rodear</h2>
+    <p class="lead">En Orbia la gravedad apunta al centro del planeta. Camina recto y acabarás volviendo al mismo sitio.</p>
+
+    <div class="feat">
+      <div class="shot"><img src="img/bosque.jpg" alt="Bosque con hierba alta, flores y colinas en Orbia" loading="lazy"></div>
+      <div>
+        <h3>Biomas de verdad</h3>
+        <p>Bosques, sabana, desierto, montañas nevadas y océanos, con terreno liso y sombras en tiempo real. El sol sale y se pone según dónde estés.</p>
+        <ul><li>Excava y esculpe el terreno con distintos materiales</li><li>Árboles, flores, cuevas y agua</li><li>Día, noche y calendario del juego</li></ul>
+      </div>
+    </div>
+
+    <div class="feat r">
+      <div class="shot"><img src="img/skin.jpg" alt="Jugador con su skin en tercera persona dentro del bosque" loading="lazy"></div>
+      <div>
+        <h3>Supervivencia o Creativo</h3>
+        <p>En Supervivencia cuidas la vida y el hambre, fabricas herramientas y te enfrentas a mobs. En Creativo tienes todos los bloques y el menú MOD, con un vuelo ultra rápido.</p>
+        <ul><li>Animales y mobs</li><li>Pon tu nombre y sube tu propia skin</li><li>Tus mundos se guardan solos</li></ul>
+      </div>
+    </div>
+
+    <div class="feat">
+      <div class="shot"><img src="img/planeta.jpg" alt="El planeta Orbia visto desde el espacio" loading="lazy"></div>
+      <div>
+        <h3>Sal del planeta</h3>
+        <p>Vuela hacia arriba hasta ver el planeta entero desde la órbita. Los continentes, las nubes y el mar se ven igual que en el mapa del teléfono.</p>
+      </div>
+    </div>
+
+    <div class="feat r">
+      <div class="shot"><img src="img/luna.jpg" alt="Jugador de pie sobre la superficie gris de la Luna bajo el sol" loading="lazy"></div>
+      <div>
+        <h3>Viaja a la Luna</h3>
+        <p>Fabrica un cohete con 6 de hierro, 4 de carbón, 2 de cristal y 1 de oro, o vuela en Creativo. En la Luna hay cráteres y la gravedad es 1/6: cada salto te sube unos 7 metros.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap sec">
+    <h2>Mucho más que bloques</h2>
+    <div class="grid" id="cards"></div>
+  </div>
+</section>
+
+<section class="band" id="controles">
+  <div class="wrap sec">
+    <h2>Controles</h2>
+    <div class="ctl">
+      <div class="card"><h3>En el móvil</h3><table><tbody>
+        <tr><td>Moverte</td><td>Joystick a la izquierda; llévalo al borde para correr</td></tr>
+        <tr><td>Mirar</td><td>Desliza en la mitad derecha</td></tr>
+        <tr><td>Poner o usar</td><td>Toca la pantalla</td></tr>
+        <tr><td>Excavar</td><td>Mantén pulsado</td></tr>
+        <tr><td>Saltar o subir</td><td>Botón ⤒ (dos toques para volar en Creativo)</td></tr>
+      </tbody></table></div>
+      <div class="card"><h3>En el ordenador</h3><table><tbody>
+        <tr><td>Moverte</td><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> y el ratón</td></tr>
+        <tr><td>Excavar / poner</td><td>Clic izquierdo / clic derecho</td></tr>
+        <tr><td>Saltar / bajar</td><td><kbd>Espacio</kbd> / <kbd>C</kbd></td></tr>
+        <tr><td>Volar / cámara</td><td><kbd>F</kbd> / <kbd>V</kbd></td></tr>
+        <tr><td>Inventario / teléfono</td><td><kbd>E</kbd> / <kbd>P</kbd></td></tr>
+        <tr><td>Menú MOD</td><td><kbd>M</kbd> (solo en Creativo)</td></tr>
+      </tbody></table></div>
+    </div>
+  </div>
+</section>
+
+<section class="band apk" id="android">
+  <div class="wrap">
+    <div>
+      <h2>También para Android</h2>
+      <p>Descarga el APK e instálalo en tu móvil. Si Android lo pide, permite instalar apps de esta fuente.</p>
+    </div>
+    <a class="btn ghost" href="https://github.com/perperz988-ux/Akoi/releases/download/orbia-latest/Orbia.apk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 20h16" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Descargar APK</a>
+  </div>
+</section>
+
+<section class="band end">
+  <div class="wrap">
+    <h2>Tu planeta te espera</h2>
+    <a class="btn play big" href="juego.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>Jugar ahora</a>
+  </div>
+</section>
+
+<footer><span>Orbia · un juego de mundo redondo</span><span>Funciona en Chrome, Edge, Safari y Firefox recientes</span></footer>
+
+<script>
+{
+  const NS = 'http://www.w3.org/2000/svg';
+  let seed = 7;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+
+  const cards = [
+    ['Teléfono en el juego', 'Mapas con satélite y globo, cámara, fotos, reloj y calendario del juego.', '<rect x="11" y="3" width="18" height="34" rx="4" fill="#2f7fd8"/><rect x="14" y="8" width="12" height="22" rx="1.5" fill="#bfe1ff"/><circle cx="20" cy="33" r="1.6" fill="#fff"/>'],
+    ['Chats y llamadas', 'Escribe a tus amigos, crea un grupo o haz llamadas de voz y vídeo.', '<path d="M6 8h28v18H18l-8 7v-7H6z" fill="#7bd35b"/><circle cx="14" cy="17" r="2" fill="#0b1a08"/><circle cx="20" cy="17" r="2" fill="#0b1a08"/><circle cx="26" cy="17" r="2" fill="#0b1a08"/>'],
+    ['Juega con amigos', 'Modo local: invita a otros con un código y jugad en el mismo mundo.', '<circle cx="14" cy="13" r="6" fill="#ffd166"/><path d="M3 34c0-7 5-11 11-11s11 4 11 11z" fill="#ffd166"/><circle cx="27" cy="15" r="5" fill="#2f7fd8"/><path d="M19 34c1-6 4-9 8-9s9 3 10 9z" fill="#2f7fd8"/>'],
+    ['Funda países', 'Dibuja fronteras en el mapa, pon nombre, capital, color y emblema.', '<path d="M8 4v33" stroke="#c9ccd3" stroke-width="3" stroke-linecap="round"/><path d="M9 6h22l-5 7 5 7H9z" fill="#e5484d"/>'],
+    ['Nombra tu planeta', 'Cada mundo es tu planeta: ponle el nombre que quieras.', '<circle cx="20" cy="20" r="14" fill="#2f7fd8"/><path d="M9 16c4-3 6 1 9-1s4-5 8-3 4 7 1 9-6 0-8 4-2 6-6 5-6-5-5-8z" fill="#7bd35b"/>'],
+    ['Cohete a la Luna', 'Fabrica el cohete y viaja solo hasta la Luna y de vuelta.', '<path d="M20 3c6 5 8 13 6 22h-12c-2-9 0-17 6-22z" fill="#eef3fb"/><circle cx="20" cy="14" r="3" fill="#2f7fd8"/><path d="M14 25l-5 6h6zM26 25l5 6h-6z" fill="#e5484d"/><path d="M16 27h8l-4 10z" fill="#ffb347"/>']
+  ];
+  document.getElementById('cards').innerHTML = cards.map(([t, d, ic]) =>
+    `<div class="card"><svg viewBox="0 0 40 40" aria-hidden="true">${ic}</svg><h3>${t}</h3><p>${d}</p></div>`).join('');
+
+  // starfield behind the hero
+  const sky = document.getElementById('sky');
+  const drawSky = () => {
+    const W = sky.clientWidth, H = sky.clientHeight; seed = 11; let s = '';
+    for (let i = 0; i < Math.round(W * H / 2600); i++) {
+      const r = rnd() < .08 ? 1.6 : .4 + rnd() * .8;
+      s += `<circle cx="${(rnd() * W).toFixed(1)}" cy="${(rnd() * H).toFixed(1)}" r="${r.toFixed(2)}" fill="#fff" opacity="${(.25 + rnd() * .6).toFixed(2)}"/>`;
+    }
+    sky.innerHTML = s;
+  };
+  const skyObs = new ResizeObserver(drawSky); skyObs.observe(sky);
+
+  // the planet, its moon and the rocket route
+  const art = document.getElementById('art');
+  seed = 42;
+  const blob = (cx, cy, r, n) => {
+    let d = '';
+    for (let i = 0; i <= n; i++) {
+      const a = i / n * Math.PI * 2, k = r * (.7 + rnd() * .5);
+      d += (i ? 'L' : 'M') + (cx + Math.cos(a) * k * 1.3).toFixed(1) + ' ' + (cy + Math.sin(a) * k).toFixed(1);
+    }
+    return d + 'Z';
+  };
+  // continents laid out on a strip twice the planet's width, so it can slide and wrap
+  let land = '', snow = '', cloud = '';
+  for (let i = 0; i < 9; i++) {
+    const x = 30 + i * 52 + rnd() * 20, y = 180 + rnd() * 240, r = 26 + rnd() * 34;
+    const d = blob(x, y, r, 11);
+    land += `<path d="${d}"/><path d="${d}" transform="translate(470 0)"/>`;
+    if (y < 230 || y > 380) snow += `<circle cx="${x}" cy="${y}" r="${r * .35}"/><circle cx="${x + 470}" cy="${y}" r="${r * .35}"/>`;
+  }
+  for (let i = 0; i < 8; i++) {
+    const x = rnd() * 470, y = 160 + rnd() * 280, w = 40 + rnd() * 60;
+    const c = `<rect x="${x.toFixed(0)}" y="${y.toFixed(0)}" width="${w.toFixed(0)}" height="9" rx="4.5"/><rect x="${(x + 14).toFixed(0)}" y="${(y + 8).toFixed(0)}" width="${(w * .6).toFixed(0)}" height="8" rx="4"/>`;
+    cloud += c + `<g transform="translate(470 0)">${c}</g>`;
+  }
+  let craters = ''; seed = 2024;
+  for (let i = 0; i < 9; i++) {
+    const a = rnd() * Math.PI * 2, d = rnd() * 44, r = 5 + rnd() * 10;
+    const x = 486 + Math.cos(a) * d, y = 112 + Math.sin(a) * d;
+    craters += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="#9fa4ad"/><path d="M${(x - r).toFixed(1)} ${y.toFixed(1)}a${r.toFixed(1)} ${r.toFixed(1)} 0 0 1 ${(2 * r).toFixed(1)} 0" fill="none" stroke="#e4e7ec" stroke-width="2"/>`;
+  }
+  art.innerHTML = `
+  <defs>
+    <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset=".72" stop-color="#4aa3ff" stop-opacity=".5"/><stop offset="1" stop-color="#4aa3ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="sea" cx=".38" cy=".34" r=".75"><stop offset="0" stop-color="#4ea0f0"/><stop offset="1" stop-color="#16467f"/></radialGradient>
+    <radialGradient id="night" cx=".3" cy=".28" r=".95"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#02040a" stop-opacity=".82"/></radialGradient>
+    <radialGradient id="moonG" cx=".35" cy=".32" r=".8"><stop offset="0" stop-color="#eef0f3"/><stop offset="1" stop-color="#8d929b"/></radialGradient>
+    <clipPath id="ball"><circle cx="270" cy="330" r="205"/></clipPath>
+    <clipPath id="mball"><circle cx="486" cy="112" r="58"/></clipPath>
+  </defs>
+  <circle cx="270" cy="330" r="250" fill="url(#glow)"/>
+  <circle cx="270" cy="330" r="205" fill="url(#sea)"/>
+  <g clip-path="url(#ball)"><g transform="translate(65 0)">
+    <g class="spin">
+      <g fill="#6cc24f">${land}</g>
+      <g fill="#c9b27a" opacity=".55" transform="translate(6 10) scale(.98)">${land}</g>
+      <g fill="#6cc24f" transform="translate(-3 -4)">${land}</g>
+    </g>
+    <g class="drift" fill="#fff" opacity=".85">${cloud}</g>
+  </g></g>
+  <circle cx="270" cy="330" r="205" fill="url(#night)"/>
+  <path d="M120 200a205 205 0 0 1 120-73" stroke="#cfe6ff" stroke-width="6" fill="none" stroke-linecap="round" opacity=".55"/>
+  <path d="M330 140 C 380 60, 420 70, 440 100" stroke="#eef3fb" stroke-width="3" stroke-dasharray="2 12" stroke-linecap="round" fill="none" opacity=".75"/>
+  <circle cx="486" cy="112" r="58" fill="url(#moonG)"/>
+  <g clip-path="url(#mball)">${craters}<circle cx="470" cy="96" r="72" fill="none" stroke="#000" stroke-opacity=".28" stroke-width="40" transform="translate(30 30)"/></g>
+  <g class="rocket" transform="translate(392 70) rotate(58)">
+    <path d="M0 -26c9 7 12 19 9 34h-18c-3-15 0-27 9-34z" fill="#eef3fb"/>
+    <path d="M0 -26c9 7 12 19 9 34h-4c2-14 0-25-5-34z" fill="#b9c2cf"/>
+    <circle cx="0" cy="-8" r="4.2" fill="#2f7fd8" stroke="#16467f" stroke-width="1.5"/>
+    <path d="M-9 4l-8 10h8zM9 4l8 10h-8z" fill="#e5484d"/>
+    <path class="flame" d="M-5 9h10l-5 16z" fill="#ffb347"/>
+  </g>`;
+  // slow turning of the planet; continents slide and wrap
+  const spin = art.querySelectorAll('.spin, .drift');
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let t0 = null;
+  const step = t => {
+    if (t0 === null) t0 = t;
+    const s = (t - t0) / 1000;
+    spin[0].setAttribute('transform', `translate(${-((s * 9) % 470)} 0)`);
+    spin[1].setAttribute('transform', `translate(${-((s * 14) % 470)} 0)`);
+    requestAnimationFrame(step);
+  };
+  if (!still) requestAnimationFrame(step);
+}
+</script>
+</body>
+</html>
