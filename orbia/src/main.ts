@@ -73,12 +73,22 @@ async function launch(w: WorldMeta, saved: any) {
   tryFullscreen();
 }
 
+const MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
+/** Browsers only allow full screen right inside a tap, so this runs from input handlers. */
 function tryFullscreen() {
-  const d = document.documentElement as any;
-  if (/Android|iPhone|iPad/i.test(navigator.userAgent) && !document.fullscreenElement && d.requestFullscreen) {
-    d.requestFullscreen().then(() => (screen.orientation as any)?.lock?.('landscape').catch(() => {})).catch(() => {});
-  }
+  const d = document.documentElement as any, doc = document as any;
+  if (doc.fullscreenElement || doc.webkitFullscreenElement) return;
+  if ((window as any).Capacitor?.isNativePlatform?.()) return; // the app is already immersive full screen
+  const req = d.requestFullscreen ?? d.webkitRequestFullscreen;
+  if (!req) return;
+  try {
+    const r = req.call(d, { navigationUI: 'hide' });
+    const lock = () => (screen.orientation as any)?.lock?.('landscape')?.catch?.(() => {});
+    if (r && r.then) r.then(lock).catch(() => {}); else lock();
+  } catch { /* not allowed */ }
 }
+// on phones and tablets every tap brings full screen back (e.g. after the system bar was swiped open)
+if (MOBILE) document.addEventListener('pointerup', tryFullscreen, { capture: true });
 
 $('wImport').addEventListener('click', () => { show('wImpBox'); hide('wExpBox'); });
 $('wExpCopy').addEventListener('click', async () => {
@@ -97,7 +107,7 @@ $('wImpGo').addEventListener('click', () => {
 });
 
 // ---------------- title
-$('tPlay').addEventListener('click', () => { game.sfx.unlock(); renderWorlds(); show('worlds'); });
+$('tPlay').addEventListener('click', () => { tryFullscreen(); game.sfx.unlock(); renderWorlds(); show('worlds'); });
 $('tSettings').addEventListener('click', () => openSettings());
 const PN1 = ['Ter', 'Aur', 'Ked', 'Zan', 'Mir', 'Vel', 'Or', 'Nov', 'Sol', 'Lum', 'Kai', 'Ery', 'Tal', 'Xen', 'Ny', 'Gal'];
 const PN2 = ['ania', 'elia', 'ora', 'ion', 'is', 'eth', 'ara', 'ume', 'oria', 'anthe', 'ix', 'oa', 'enor', 'ys'];
