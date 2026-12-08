@@ -29,7 +29,7 @@ import android.widget.TextView;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** The system keyboard: letters plus a Claude strip ("Estilo IA" and translator) that works in any app. */
+/** The system keyboard: letters plus an AI strip (Claude or Gemini) ("Estilo IA" and translator) that works in any app. */
 public class ClaudeKeyboardService extends InputMethodService {
 
     private static final int C_CASE = Color.parseColor("#1F2023");
@@ -55,7 +55,7 @@ public class ClaudeKeyboardService extends InputMethodService {
     private ExecutorService exec;
 
     private LinearLayout keysArea;
-    private TextView status, toneBtn, langBtn, undoBtn, aiBtn, trBtn;
+    private TextView status, toneBtn, langBtn, undoBtn, aiBtn, trBtn, provBtn;
 
     private boolean shift, caps, nums, busy;
     private long lastShiftTap;
@@ -115,6 +115,14 @@ public class ClaudeKeyboardService extends InputMethodService {
         langBtn = chip("", C_FKEY, v -> showLanguages());
         undoBtn = chip("↶ Deshacer", C_FKEY, v -> undo());
         undoBtn.setVisibility(View.GONE);
+        provBtn = chip("", C_FKEY, v -> {
+            if (busy) return;
+            prefs.setProvider(Prefs.GEMINI.equals(prefs.provider()) ? Prefs.CLAUDE : Prefs.GEMINI);
+            refreshLabels();
+            if (prefs.activeKey().isEmpty()) showStatus(missingKeyMsg(), true);
+            else showStatus("Ahora usas " + prefs.providerName() + ".", false);
+        });
+        strip.addView(provBtn);
         strip.addView(aiBtn);
         strip.addView(toneBtn);
         strip.addView(trBtn);
@@ -162,6 +170,7 @@ public class ClaudeKeyboardService extends InputMethodService {
     private void refreshLabels() {
         if (toneBtn == null) return;
         toneBtn.setText("Estilo: " + Prefs.TONES[prefs.tone()]);
+        provBtn.setText("IA: " + prefs.providerName());
         langBtn.setText("→ " + prefs.targetLang());
     }
 
@@ -304,8 +313,8 @@ public class ClaudeKeyboardService extends InputMethodService {
             caps = false;
         }
         refreshLabels();
-        if (prefs.apiKey().isEmpty()) {
-            showStatus("Falta tu clave API de Claude. Toca aquí para ponerla.", true);
+        if (prefs.activeKey().isEmpty()) {
+            showStatus(missingKeyMsg(), true);
         } else if (!busy) {
             hideStatus();
         }
@@ -431,9 +440,10 @@ public class ClaudeKeyboardService extends InputMethodService {
 
     private void runClaude(boolean translate) {
         if (busy) return;
-        String key = prefs.apiKey();
+        final boolean gemini = Prefs.GEMINI.equals(prefs.provider());
+        final String key = prefs.activeKey();
         if (key.isEmpty()) {
-            showStatus("Falta tu clave API de Claude. Toca aquí para ponerla.", true);
+            showStatus(missingKeyMsg(), true);
             return;
         }
         InputConnection ic = getCurrentInputConnection();
@@ -462,15 +472,18 @@ public class ClaudeKeyboardService extends InputMethodService {
         busy = true;
         final int id = ++reqId;
         final EditorInfo editor = getCurrentInputEditorInfo();
-        final String model = prefs.model();
-        showStatus(translate ? "🌐 Traduciendo al " + prefs.targetLang() + "…  (toca para cancelar)"
-                : "✨ Pensando…  (toca para cancelar)", false);
+        final String model = gemini ? prefs.geminiModel() : prefs.model();
+        final String who = prefs.providerName();
+        showStatus(translate ? "🌐 " + who + " traduce al " + prefs.targetLang() + "…  (toca para cancelar)"
+                : "✨ " + who + " está pensando…  (toca para cancelar)", false);
 
         exec.submit(() -> {
             try {
-                String result = ClaudeClient.run(key, model, instruction, src);
+                String result = gemini
+                        ? GeminiClient.run(key, model, instruction, src)
+                        : ClaudeClient.run(key, model, instruction, src);
                 main.post(() -> applyResult(id, editor, hasSel, full, result));
-            } catch (ClaudeClient.ClaudeException e) {
+            } catch (AiException e) {
                 main.post(() -> {
                     if (id != reqId) return;
                     busy = false;
@@ -517,6 +530,10 @@ public class ClaudeKeyboardService extends InputMethodService {
         undoText = current;
         undoBtn.setText("↶ Deshacer");
         undoBtn.setOnClickListener(v -> { haptic(v); undo(); });
+    }
+
+    private String missingKeyMsg() {
+        return "Falta tu clave API de " + prefs.providerName() + ". Toca aquí para ponerla.";
     }
 
     private void copy(String text) {

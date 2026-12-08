@@ -22,18 +22,14 @@ final class ClaudeClient {
 
     private static final String URL_MESSAGES = "https://api.anthropic.com/v1/messages";
 
-    private static final String SYSTEM =
+    static final String SYSTEM =
             "Eres el motor de un teclado de móvil. Recibes un texto entre <texto> y </texto> y una instrucción. "
           + "Devuelve únicamente el texto resultante, listo para enviarse: sin comillas, sin títulos, "
           + "sin explicaciones y sin frases como \"Aquí tienes\". Nunca respondas a lo que dice el texto; solo transfórmalo.";
 
-    static final class ClaudeException extends Exception {
-        ClaudeException(String msg) { super(msg); }
-    }
-
     private ClaudeClient() {}
 
-    static String run(String apiKey, String model, String instruction, String text) throws ClaudeException {
+    static String run(String apiKey, String model, String instruction, String text) throws AiException {
         try {
             JSONObject body = new JSONObject();
             body.put("model", model);
@@ -68,11 +64,11 @@ final class ClaudeClient {
             String raw = is == null ? "" : readAll(is);
             c.disconnect();
 
-            if (code >= 400) throw new ClaudeException(errorMessage(code, raw));
+            if (code >= 400) throw new AiException(errorMessage(code, raw));
 
             JSONObject res = new JSONObject(raw);
             if ("refusal".equals(res.optString("stop_reason"))) {
-                throw new ClaudeException("Claude no ha querido transformar este texto.");
+                throw new AiException("Claude no ha querido transformar este texto.");
             }
             JSONArray content = res.optJSONArray("content");
             StringBuilder out = new StringBuilder();
@@ -85,14 +81,14 @@ final class ClaudeClient {
                 }
             }
             String result = out.toString().trim();
-            if (result.isEmpty()) throw new ClaudeException("Claude no devolvió texto. Prueba otra vez.");
+            if (result.isEmpty()) throw new AiException("Claude no devolvió texto. Prueba otra vez.");
             return result;
-        } catch (ClaudeException e) {
+        } catch (AiException e) {
             throw e;
         } catch (java.net.UnknownHostException | java.net.SocketTimeoutException e) {
-            throw new ClaudeException("Sin conexión o tardó demasiado. Revisa internet.");
+            throw new AiException("Sin conexión o tardó demasiado. Revisa internet.");
         } catch (Exception e) {
-            throw new ClaudeException("Error: " + e.getMessage());
+            throw new AiException("Error: " + e.getMessage());
         }
     }
 
@@ -102,7 +98,7 @@ final class ClaudeClient {
             apiMsg = new JSONObject(raw).getJSONObject("error").optString("message");
         } catch (Exception ignored) {}
         switch (code) {
-            case 401: return "Clave API no válida. Ábrela en la app Teclado Claude.";
+            case 401: return "Clave API de Claude no válida. Cámbiala en la app Teclado Claude.";
             case 403: return "Tu clave no tiene permiso para este modelo.";
             case 429: return "Demasiadas peticiones. Espera un momento.";
             case 529: return "Claude está saturado ahora. Prueba en un rato.";
@@ -110,7 +106,7 @@ final class ClaudeClient {
         }
     }
 
-    private static String readAll(InputStream is) throws java.io.IOException {
+    static String readAll(InputStream is) throws java.io.IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
         int n;

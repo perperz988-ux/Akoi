@@ -23,6 +23,26 @@ final class Prefs {
 
     Prefs(Context c) { sp = c.getSharedPreferences("teclado", Context.MODE_PRIVATE); }
 
+    static final String CLAUDE = "claude";
+    static final String GEMINI = "gemini";
+
+    /** Which AI the keyboard uses: CLAUDE or GEMINI. */
+    String provider() { return GEMINI.equals(sp.getString("provider", CLAUDE)) ? GEMINI : CLAUDE; }
+    void setProvider(String p) { sp.edit().putString("provider", p).apply(); }
+    String providerName() { return GEMINI.equals(provider()) ? "Gemini" : "Claude"; }
+
+    /** Key of the AI in use. */
+    String activeKey() { return GEMINI.equals(provider()) ? geminiKey() : apiKey(); }
+
+    String geminiKey() { return sp.getString("gemini_key", "").trim(); }
+    void setGeminiKey(String k) { sp.edit().putString("gemini_key", k.trim()).apply(); }
+
+    String geminiModel() {
+        String m = sp.getString("gemini_model", "").trim();
+        return m.isEmpty() ? GeminiClient.DEFAULT_MODEL : m;
+    }
+    void setGeminiModel(String m) { sp.edit().putString("gemini_model", m.trim()).apply(); }
+
     String apiKey() { return sp.getString("api_key", "").trim(); }
     void setApiKey(String k) { sp.edit().putString("api_key", k.trim()).apply(); }
 
