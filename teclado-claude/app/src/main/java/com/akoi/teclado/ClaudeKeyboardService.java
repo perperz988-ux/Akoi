@@ -551,6 +551,9 @@ public class ClaudeKeyboardService extends InputMethodService {
                             if (id != reqId || !busy) return;
                             String preview = soFar.length() > 140 ? "…" + soFar.substring(soFar.length() - 140) : soFar;
                             showStatus(who + " escribe: " + preview + "  (toca para cancelar)", false);
+                        }), msg -> main.post(() -> {
+                            if (id != reqId || !busy) return;
+                            showStatus(msg + "  (toca para cancelar)", false);
                         }))
                         : ClaudeClient.run(key, model, instruction, src);
                 main.post(() -> applyResult(id, editor, hasSel, full, result));

@@ -46,9 +46,101 @@ final class GeminiClient {
     /** Per model, the first thinking setting it accepted, so later calls skip the rejected ones. */
     private static final java.util.Map<String, Integer> WORKING_ATTEMPT = new java.util.concurrent.ConcurrentHashMap<>();
 
-    static String run(String apiKey, String model, String instruction, String text, Partial partial) throws AiException {
+    /** The model is overloaded (503/500/504: worth retrying) or out of quota (429: try another model). */
+    private static final class Overloaded extends Exception {
+        final boolean retry;
+        final String why;
+        Overloaded(String msg, boolean retry, String why) { super(msg); this.retry = retry; this.why = why; }
+    }
+
+    /** Short notices for the keyboard's status bar, such as a switch to another model. */
+    interface Notice {
+        void info(String msg);
+    }
+
+    /** A model that replaced an overloaded one, and until when to keep using it. */
+    private static volatile String subFor, subModel;
+    private static volatile long subUntil;
+    /** Model names this key can use, loaded once when a fallback is needed. */
+    private static volatile List<String> knownModels;
+
+    static String run(String apiKey, String model, String instruction, String text,
+                      Partial partial, Notice notice) throws AiException {
+        String m = model.startsWith("models/") ? model.substring(7) : model;
+        List<String> tried = new ArrayList<>();
+        String current = m;
+        if (m.equals(subFor) && subModel != null && System.currentTimeMillis() < subUntil) {
+            tried.add(m);
+            current = subModel;
+        }
+        for (int round = 0; ; round++) {
+            tried.add(current);
+            try {
+                String r = runWithRetries(apiKey, current, instruction, text, partial, notice);
+                if (!current.equals(m)) {
+                    subFor = m;
+                    subModel = current;
+                    subUntil = System.currentTimeMillis() + 10 * 60 * 1000L;
+                }
+                return r;
+            } catch (Overloaded e) {
+                String next = round < 3 ? alternative(apiKey, tried) : null;
+                if (next == null) throw new AiException(e.getMessage());
+                if (notice != null) notice.info(current + " " + e.why + ". Probando con " + next + "…");
+                current = next;
+            }
+        }
+    }
+
+    private static String runWithRetries(String apiKey, String m, String instruction, String text,
+                                         Partial partial, Notice notice) throws AiException, Overloaded {
+        long[] waits = {1500, 3000};
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return runOnce(apiKey, m, instruction, text, partial);
+            } catch (Overloaded e) {
+                if (!e.retry || attempt >= waits.length) throw e;
+                if (notice != null) notice.info(m + " está saturado. Reintentando…");
+                try {
+                    Thread.sleep(waits[attempt]);
+                } catch (InterruptedException ie) {
+                    throw new AiException("Cancelado.");
+                }
+            }
+        }
+    }
+
+    /** Next model to try: fast ones first, stable before preview, skipping special-purpose models. */
+    private static String alternative(String apiKey, List<String> tried) {
+        List<String> all = knownModels;
+        if (all == null) {
+            try {
+                all = listModels(apiKey);
+            } catch (AiException e) {
+                all = new ArrayList<>();
+            }
+            knownModels = all;
+        }
+        String best = null;
+        int bestScore = Integer.MAX_VALUE;
+        for (String name : all) {
+            if (tried.contains(name)) continue;
+            String n = name.toLowerCase();
+            if (n.contains("tts") || n.contains("image") || n.contains("embedding") || n.contains("live")
+                    || n.contains("audio") || n.contains("robotics") || n.contains("computer-use")
+                    || n.contains("deep-research") || n.contains("gemma")) continue;
+            int score = speedRank(n) * 10 + (n.contains("preview") || n.contains("exp") ? 5 : 0);
+            if (score < bestScore) {
+                bestScore = score;
+                best = name;
+            }
+        }
+        return best;
+    }
+
+    private static String runOnce(String apiKey, String m, String instruction, String text,
+                                  Partial partial) throws AiException, Overloaded {
         try {
-            String m = model.startsWith("models/") ? model.substring(7) : model;
             boolean vertex = VERTEX_KEYS.contains(apiKey);
             try {
                 return runOn(vertex, apiKey, m, instruction, text, partial);
@@ -65,7 +157,7 @@ final class GeminiClient {
                 }
                 throw new AiException(e.getMessage());
             }
-        } catch (AiException e) {
+        } catch (AiException | Overloaded e) {
             throw e;
         } catch (java.net.UnknownHostException | java.net.SocketTimeoutException e) {
             throw new AiException("Sin conexión o tardó demasiado. Revisa internet.");
@@ -135,6 +227,9 @@ final class GeminiClient {
             if (code == 401 || code == 403 || msg.startsWith("Clave API de Gemini no válida")) {
                 throw new AuthFailed(msg);
             }
+            if (code == 500 || code == 503 || code == 504) throw new Overloaded(msg, true, "está saturado");
+            if (code == 429) throw new Overloaded(msg, false, "está sin cuota");
+            if (code == 404) throw new Overloaded(msg, false, "no está disponible");
             throw new AiException(msg);
         }
 
@@ -225,6 +320,11 @@ final class GeminiClient {
         return out;
     }
 
+    private static String shortDetail(String apiMsg) {
+        if (apiMsg.isEmpty()) return "";
+        return " (" + (apiMsg.length() > 120 ? apiMsg.substring(0, 120) + "…" : apiMsg) + ")";
+    }
+
     private static int speedRank(String name) {
         if (name.contains("flash-lite")) return 0;
         if (name.contains("flash")) return 1;
@@ -244,8 +344,12 @@ final class GeminiClient {
             case 403: return "Google ha rechazado tu clave de Gemini (" + code + "). Revisa que esté bien copiada"
                     + " y que tenga activada la API de Gemini." + (apiMsg.isEmpty() ? "" : " (" + apiMsg + ")");
             case 404: return "El modelo \"" + model + "\" no existe. Elige otro en la app (Cargar modelos).";
-            case 429: return "Demasiadas peticiones a Gemini. Espera un momento.";
-            case 503: return "Gemini está saturado ahora. Prueba en un rato.";
+            case 429: return "Has gastado la cuota de " + model + " por ahora (429). Prueba en un rato o elige otro modelo."
+                    + shortDetail(apiMsg);
+            case 500:
+            case 504:
+            case 503: return "Google tiene " + model + " saturado (" + code + "). Prueba en un rato o elige otro modelo."
+                    + shortDetail(apiMsg);
             default:  return "Error de Gemini " + code + (apiMsg.isEmpty() ? "" : ": " + apiMsg);
         }
     }
