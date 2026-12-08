@@ -64,7 +64,7 @@ final class GeminiClient {
     /** Model names this key can use, loaded once when a fallback is needed. */
     private static volatile List<String> knownModels;
 
-    static String run(String apiKey, String model, String instruction, String text,
+    static String run(String apiKey, String model, Prompt prompt,
                       Partial partial, Notice notice) throws AiException {
         String m = model.startsWith("models/") ? model.substring(7) : model;
         List<String> tried = new ArrayList<>();
@@ -76,7 +76,7 @@ final class GeminiClient {
         for (int round = 0; ; round++) {
             tried.add(current);
             try {
-                String r = runWithRetries(apiKey, current, instruction, text, partial, notice);
+                String r = runWithRetries(apiKey, current, prompt, partial, notice);
                 if (!current.equals(m)) {
                     subFor = m;
                     subModel = current;
@@ -92,12 +92,12 @@ final class GeminiClient {
         }
     }
 
-    private static String runWithRetries(String apiKey, String m, String instruction, String text,
+    private static String runWithRetries(String apiKey, String m, Prompt prompt,
                                          Partial partial, Notice notice) throws AiException, Overloaded {
         long[] waits = {1500, 3000};
         for (int attempt = 0; ; attempt++) {
             try {
-                return runOnce(apiKey, m, instruction, text, partial);
+                return runOnce(apiKey, m, prompt, partial);
             } catch (Overloaded e) {
                 if (!e.retry || attempt >= waits.length) throw e;
                 if (notice != null) notice.info(m + " está saturado. Reintentando…");
@@ -138,17 +138,17 @@ final class GeminiClient {
         return best;
     }
 
-    private static String runOnce(String apiKey, String m, String instruction, String text,
+    private static String runOnce(String apiKey, String m, Prompt prompt,
                                   Partial partial) throws AiException, Overloaded {
         try {
             boolean vertex = VERTEX_KEYS.contains(apiKey);
             try {
-                return runOn(vertex, apiKey, m, instruction, text, partial);
+                return runOn(vertex, apiKey, m, prompt, partial);
             } catch (AuthFailed e) {
                 // AI Studio now also issues "AQ." keys; some of them only work on Vertex AI express mode.
                 if (!vertex && apiKey.startsWith("AQ.")) {
                     try {
-                        String r = runOn(true, apiKey, m, instruction, text, partial);
+                        String r = runOn(true, apiKey, m, prompt, partial);
                         VERTEX_KEYS.add(apiKey);
                         return r;
                     } catch (AuthFailed e2) {
@@ -166,14 +166,14 @@ final class GeminiClient {
         }
     }
 
-    private static String runOn(boolean vertex, String apiKey, String m, String instruction, String text,
+    private static String runOn(boolean vertex, String apiKey, String m, Prompt prompt,
                                 Partial partial) throws Exception {
         String cacheKey = (vertex ? "vertex:" : "") + m;
         Integer known = WORKING_ATTEMPT.get(cacheKey);
         for (int attempt = known == null ? 0 : known; ; attempt++) {
             JSONObject think = thinking(attempt);
             try {
-                String result = stream(vertex, apiKey, m, instruction, text, think, partial);
+                String result = stream(vertex, apiKey, m, prompt, think, partial);
                 WORKING_ATTEMPT.put(cacheKey, attempt);
                 return result;
             } catch (ThinkingRejected e) {
@@ -192,15 +192,18 @@ final class GeminiClient {
         AuthFailed(String msg) { super(msg); }
     }
 
-    private static String stream(boolean vertex, String apiKey, String m, String instruction, String text,
+    private static String stream(boolean vertex, String apiKey, String m, Prompt prompt,
                                  JSONObject think, Partial partial) throws Exception {
         JSONObject body = new JSONObject();
         body.put("systemInstruction", new JSONObject()
-                .put("parts", new JSONArray().put(new JSONObject().put("text", ClaudeClient.SYSTEM))));
-        body.put("contents", new JSONArray().put(new JSONObject()
-                .put("role", "user")
-                .put("parts", new JSONArray().put(new JSONObject()
-                        .put("text", instruction + "\n\n<texto>\n" + text + "\n</texto>")))));
+                .put("parts", new JSONArray().put(new JSONObject().put("text", Prompt.SYSTEM))));
+        JSONArray contents = new JSONArray();
+        for (String[] shot : prompt.shots) {
+            contents.put(turn("user", shot[0]));
+            contents.put(turn("model", shot[1]));
+        }
+        contents.put(turn("user", prompt.user));
+        body.put("contents", contents);
         if (think != null) body.put("generationConfig", new JSONObject().put("thinkingConfig", think));
 
         HttpURLConnection c = (HttpURLConnection) new URL(
@@ -274,6 +277,11 @@ final class GeminiClient {
             throw new AiException(blocked ? "Gemini ha bloqueado este texto." : "Gemini no devolvió texto. Prueba otra vez.");
         }
         return result;
+    }
+
+    private static JSONObject turn(String role, String text) throws org.json.JSONException {
+        return new JSONObject().put("role", role)
+                .put("parts", new JSONArray().put(new JSONObject().put("text", text)));
     }
 
     /** Names of the Gemini models this key can use with generateContent. */

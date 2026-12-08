@@ -13,7 +13,7 @@ final class Prefs {
 
     static final String[] TONES = {"Asistente", "Formal", "Experto", "Robot"};
     static final String[] TONE_PROMPTS = {
-            "como un asistente de IA amable y servicial: ordenado, educado y claro, con alguna frase típica de IA (\"¡Claro!\", \"Espero que te ayude\")",
+            "con el tono típico de un asistente de IA: amable, entusiasta, muy educado y ordenado, quizá con algún emoji",
             "como una IA muy formal y profesional, con vocabulario elevado y estructura impecable",
             "como una IA experta que explica con precisión técnica y conectores lógicos",
             "como un robot de ciencia ficción: frases mecánicas, \"PROCESANDO…\", tono exagerado y divertido"

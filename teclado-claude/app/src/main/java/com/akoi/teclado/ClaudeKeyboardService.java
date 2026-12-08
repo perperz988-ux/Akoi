@@ -520,20 +520,9 @@ public class ClaudeKeyboardService extends InputMethodService {
             return;
         }
 
-        String instruction;
-        if (mode == MODE_FIX) {
-            instruction = "Corrige la ortografía, las tildes, la gramática y la puntuación del texto. "
-                    + "No cambies el estilo, el tono ni el idioma, y no reescribas lo que ya esté bien.";
-        } else if (mode == MODE_TRANSLATE) {
-            String to = prefs.targetLang();
-            instruction = "Traduce el texto al " + to + " (detecta tú el idioma original). "
-                    + "Mantén el tono, los emojis, la puntuación y los saltos de línea. Si ya está en " + to
-                    + ", corrígelo un poco sin cambiar el sentido.";
-        } else {
-            instruction = "Reescribe el texto para que parezca escrito por una inteligencia artificial, "
-                    + Prefs.TONE_PROMPTS[prefs.tone()]
-                    + ". Conserva el significado y el idioma original del texto. Que no sea mucho más largo de lo necesario.";
-        }
+        final Prompt prompt = mode == MODE_FIX ? Prompt.fix(src)
+                : mode == MODE_TRANSLATE ? Prompt.translate(prefs.targetLang(), src)
+                : Prompt.style(prefs.tone(), src);
 
         busy = true;
         final int id = ++reqId;
@@ -547,7 +536,7 @@ public class ClaudeKeyboardService extends InputMethodService {
         exec.submit(() -> {
             try {
                 String result = gemini
-                        ? GeminiClient.run(key, model, instruction, src, soFar -> main.post(() -> {
+                        ? GeminiClient.run(key, model, prompt, soFar -> main.post(() -> {
                             if (id != reqId || !busy) return;
                             String preview = soFar.length() > 140 ? "…" + soFar.substring(soFar.length() - 140) : soFar;
                             showStatus(who + " escribe: " + preview + "  (toca para cancelar)", false);
@@ -555,7 +544,7 @@ public class ClaudeKeyboardService extends InputMethodService {
                             if (id != reqId || !busy) return;
                             showStatus(msg + "  (toca para cancelar)", false);
                         }))
-                        : ClaudeClient.run(key, model, instruction, src);
+                        : ClaudeClient.run(key, model, prompt);
                 main.post(() -> applyResult(id, editor, hasSel, full, result));
             } catch (AiException e) {
                 main.post(() -> {
