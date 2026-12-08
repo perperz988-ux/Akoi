@@ -119,8 +119,9 @@ public class MainActivity extends Activity {
         geminiBox.setOrientation(LinearLayout.VERTICAL);
         col.addView(geminiBox);
         section(geminiBox, "2. Gemini: clave y modelo");
-        geminiBox.addView(text("Crea la clave gratis en Google AI Studio (aistudio.google.com → Get API key). Se guarda solo en este móvil.", 14, C_MUTE, false));
-        EditText gk = keyField("AIza…", prefs.geminiKey());
+        geminiBox.addView(text("Crea la clave gratis en Google AI Studio (aistudio.google.com → Get API key). "
+                + "Sirven las que empiezan por \"AIza\" y las nuevas \"AQ.\" (también las de Vertex AI modo express). Se guarda solo en este móvil.", 14, C_MUTE, false));
+        EditText gk = keyField("AIza… o AQ.…", prefs.geminiKey());
         geminiBox.addView(gk);
         geminiBox.addView(showToggle(gk));
         LinearLayout gRow = new LinearLayout(this);
@@ -161,6 +162,15 @@ public class MainActivity extends Activity {
         }), wrap());
         col.addView(imeRow);
 
+        CheckBox ac = new CheckBox(this);
+        ac.setText("Autocorrector y sugerencias");
+        ac.setChecked(prefs.autocorrect());
+        ac.setOnCheckedChangeListener((v, on) -> prefs.setAutocorrect(on));
+        col.addView(ac);
+        col.addView(text("Usa el corrector ortográfico de tu Android: corrige al pulsar espacio (la sugerencia naranja) "
+                + "y si pulsas ⌫ justo después se deshace. Si no salen sugerencias, activa el corrector en "
+                + "Ajustes → Sistema → Idiomas y entrada → Corrector ortográfico.", 14, C_MUTE, false));
+
         CheckBox vib = new CheckBox(this);
         vib.setText("Vibrar al pulsar teclas");
         vib.setChecked(prefs.vibrate());
@@ -175,7 +185,7 @@ public class MainActivity extends Activity {
         test.setGravity(Gravity.TOP);
         col.addView(test);
         col.addView(text("Arriba del teclado: \"IA\" cambia entre Claude y Gemini. \"✨ Estilo IA\" reescribe el texto como una IA "
-                + "(toca \"Estilo\" para cambiar entre Asistente, Formal, Experto y Robot). \"🌐 Traducir\" lo traduce al idioma que elijas en \"→ Idioma\". "
+                + "(toca \"Estilo\" para cambiar entre Asistente, Formal, Experto y Robot). \"✓ Corregir\" arregla ortografía, tildes y gramática con la IA. \"🌐 Traducir\" lo traduce al idioma que elijas en \"→ Idioma\". "
                 + "Si seleccionas solo una parte, solo cambia esa parte. La tecla 🌐 del teclado cambia a tu otro teclado.", 14, C_MUTE, false));
 
         setContentView(sv);

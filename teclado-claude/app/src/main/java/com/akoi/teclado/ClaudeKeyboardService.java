@@ -26,6 +26,15 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import android.view.textservice.SentenceSuggestionsInfo;
+import android.view.textservice.SpellCheckerSession;
+import android.view.textservice.SuggestionsInfo;
+import android.view.textservice.TextInfo;
+import android.view.textservice.TextServicesManager;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -55,7 +64,9 @@ public class ClaudeKeyboardService extends InputMethodService {
     private ExecutorService exec;
 
     private LinearLayout keysArea;
-    private TextView status, toneBtn, langBtn, undoBtn, aiBtn, trBtn, provBtn;
+    private TextView status, toneBtn, langBtn, undoBtn, aiBtn, trBtn, provBtn, fixBtn;
+
+    private static final int MODE_STYLE = 0, MODE_TRANSLATE = 1, MODE_FIX = 2;
 
     private boolean shift, caps, nums, busy;
     private long lastShiftTap;
@@ -74,6 +85,7 @@ public class ClaudeKeyboardService extends InputMethodService {
 
     @Override
     public void onDestroy() {
+        if (spell != null) spell.close();
         exec.shutdownNow();
         super.onDestroy();
     }
@@ -106,12 +118,13 @@ public class ClaudeKeyboardService extends InputMethodService {
         strip.setPadding(dp(2), 0, dp(2), dp(6));
         hs.addView(strip);
 
-        aiBtn = chip("✨ Estilo IA", C_ACC, v -> runClaude(false));
+        aiBtn = chip("✨ Estilo IA", C_ACC, v -> runClaude(MODE_STYLE));
+        fixBtn = chip("✓ Corregir", C_ACC, v -> runClaude(MODE_FIX));
         toneBtn = chip("", C_FKEY, v -> {
             prefs.setTone((prefs.tone() + 1) % Prefs.TONES.length);
             refreshLabels();
         });
-        trBtn = chip("🌐 Traducir", C_ACC, v -> runClaude(true));
+        trBtn = chip("🌐 Traducir", C_ACC, v -> runClaude(MODE_TRANSLATE));
         langBtn = chip("", C_FKEY, v -> showLanguages());
         undoBtn = chip("↶ Deshacer", C_FKEY, v -> undo());
         undoBtn.setVisibility(View.GONE);
@@ -124,6 +137,7 @@ public class ClaudeKeyboardService extends InputMethodService {
         });
         strip.addView(provBtn);
         strip.addView(aiBtn);
+        strip.addView(fixBtn);
         strip.addView(toneBtn);
         strip.addView(trBtn);
         strip.addView(langBtn);
@@ -140,6 +154,24 @@ public class ClaudeKeyboardService extends InputMethodService {
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.setMargins(dp(2), 0, dp(2), dp(6));
         root.addView(status, slp);
+
+        sugBar = new LinearLayout(this);
+        sugBar.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < sugViews.length; i++) {
+            TextView t = new TextView(this);
+            t.setTextColor(C_INK);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            t.setGravity(Gravity.CENTER);
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            final int idx = i;
+            t.setOnClickListener(v -> {
+                if (idx < sugList.length) { haptic(v); applySuggestion(sugList[idx]); }
+            });
+            sugViews[i] = t;
+            sugBar.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        }
+        root.addView(sugBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)));
 
         keysArea = new LinearLayout(this);
         keysArea.setOrientation(LinearLayout.VERTICAL);
@@ -240,14 +272,14 @@ public class ClaudeKeyboardService extends InputMethodService {
                 addKey(r3, shown, 1f, C_KEY, () -> type(shown), false);
             }
         }
-        addKey(r3, "⌫", 1.5f, C_FKEY, this::backspace, true);
+        addKey(r3, "⌫", 1.5f, C_FKEY, this::onBackspace, true);
 
         LinearLayout r4 = row();
         addKey(r4, nums ? "ABC" : "123", 1.5f, C_FKEY, () -> { nums = !nums; buildKeys(); }, false);
         addKey(r4, "🌐", 1f, C_FKEY, this::nextKeyboard, false);
-        addKey(r4, ",", 1f, C_KEY, () -> type(","), false);
-        addKey(r4, "espacio", 4f, C_KEY, () -> { type(" "); autoShift(); }, false);
-        addKey(r4, ".", 1f, C_KEY, () -> type("."), false);
+        addKey(r4, ",", 1f, C_KEY, () -> separator(","), false);
+        addKey(r4, "espacio", 4f, C_KEY, () -> separator(" "), false);
+        addKey(r4, ".", 1f, C_KEY, () -> separator("."), false);
         addKey(r4, "↵", 1.5f, C_ACC, this::enter, false);
     }
 
@@ -312,6 +344,8 @@ public class ClaudeKeyboardService extends InputMethodService {
             nums = false;
             caps = false;
         }
+        corrFrom = null;
+        clearSugs();
         refreshLabels();
         if (prefs.activeKey().isEmpty()) {
             showStatus(missingKeyMsg(), true);
@@ -330,7 +364,23 @@ public class ClaudeKeyboardService extends InputMethodService {
         if (prefs.vibrate()) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
     }
 
+    /** A key that is part of a word: types it and refreshes the suggestions. */
     private void type(String s) {
+        corrFrom = null;
+        typeRaw(s);
+        requestSuggestions();
+    }
+
+    /** Space, comma or full stop: autocorrect the word just finished, then type the separator. */
+    private void separator(String s) {
+        corrFrom = null;
+        maybeAutocorrect(s);
+        typeRaw(s);
+        clearSugs();
+        if (" ".equals(s)) autoShift();
+    }
+
+    private void typeRaw(String s) {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
         ic.commitText(s, 1);
@@ -361,13 +411,7 @@ public class ClaudeKeyboardService extends InputMethodService {
         if (ic == null || ei == null) return;
         int cls = ei.inputType & EditorInfo.TYPE_MASK_CLASS;
         int variation = ei.inputType & EditorInfo.TYPE_MASK_VARIATION;
-        if (cls != EditorInfo.TYPE_CLASS_TEXT
-                || variation == EditorInfo.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-                || variation == EditorInfo.TYPE_TEXT_VARIATION_URI
-                || variation == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD
-                || variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD) {
-            return;
-        }
+        if (!plainTextField()) return;
         CharSequence before = ic.getTextBeforeCursor(3, 0);
         String b = before == null ? "" : before.toString();
         boolean want = b.isEmpty() || b.endsWith(". ") || b.endsWith("? ") || b.endsWith("! ") || b.endsWith("\n");
@@ -375,6 +419,25 @@ public class ClaudeKeyboardService extends InputMethodService {
             shift = want;
             buildKeys();
         }
+    }
+
+    private boolean plainTextField() {
+        EditorInfo ei = getCurrentInputEditorInfo();
+        if (ei == null) return false;
+        int cls = ei.inputType & EditorInfo.TYPE_MASK_CLASS;
+        int variation = ei.inputType & EditorInfo.TYPE_MASK_VARIATION;
+        return cls == EditorInfo.TYPE_CLASS_TEXT
+                && variation != EditorInfo.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                && variation != EditorInfo.TYPE_TEXT_VARIATION_URI
+                && variation != EditorInfo.TYPE_TEXT_VARIATION_PASSWORD
+                && variation != EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                && variation != EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+    }
+
+    private void onBackspace() {
+        if (undoAutocorrect()) return;
+        backspace();
+        requestSuggestions();
     }
 
     private void backspace() {
@@ -438,7 +501,7 @@ public class ClaudeKeyboardService extends InputMethodService {
         ic.endBatchEdit();
     }
 
-    private void runClaude(boolean translate) {
+    private void runClaude(int mode) {
         if (busy) return;
         final boolean gemini = Prefs.GEMINI.equals(prefs.provider());
         final String key = prefs.activeKey();
@@ -458,7 +521,10 @@ public class ClaudeKeyboardService extends InputMethodService {
         }
 
         String instruction;
-        if (translate) {
+        if (mode == MODE_FIX) {
+            instruction = "Corrige la ortografía, las tildes, la gramática y la puntuación del texto. "
+                    + "No cambies el estilo, el tono ni el idioma, y no reescribas lo que ya esté bien.";
+        } else if (mode == MODE_TRANSLATE) {
             String to = prefs.targetLang();
             instruction = "Traduce el texto al " + to + " (detecta tú el idioma original). "
                     + "Mantén el tono, los emojis, la puntuación y los saltos de línea. Si ya está en " + to
@@ -474,7 +540,8 @@ public class ClaudeKeyboardService extends InputMethodService {
         final EditorInfo editor = getCurrentInputEditorInfo();
         final String model = gemini ? prefs.geminiModel() : prefs.model();
         final String who = prefs.providerName();
-        showStatus(translate ? "🌐 " + who + " traduce al " + prefs.targetLang() + "…  (toca para cancelar)"
+        showStatus(mode == MODE_TRANSLATE ? "🌐 " + who + " traduce al " + prefs.targetLang() + "…  (toca para cancelar)"
+                : mode == MODE_FIX ? "✓ " + who + " corrige…  (toca para cancelar)"
                 : "✨ " + who + " está pensando…  (toca para cancelar)", false);
 
         exec.submit(() -> {
@@ -575,5 +642,179 @@ public class ClaudeKeyboardService extends InputMethodService {
             return;
         }
         hideStatus();
+    }
+
+    // ---------- autocorrect (uses the phone's own spell checker) ----------
+
+    private SpellCheckerSession spell;
+    private boolean spellTried;
+    private LinearLayout sugBar;
+    private final TextView[] sugViews = new TextView[3];
+    private String pendingWord = "", sugWord = "";
+    private String[] sugList = new String[0];
+    private boolean sugTypo;
+    /** Last automatic correction, undone by a backspace pressed right after it. */
+    private String corrFrom, corrTo, corrSep;
+
+    private void ensureSpell() {
+        if (spell != null || spellTried) return;
+        spellTried = true;
+        TextServicesManager tsm = (TextServicesManager) getSystemService(Context.TEXT_SERVICES_MANAGER_SERVICE);
+        if (tsm == null) return;
+        SpellCheckerSession.SpellCheckerSessionListener l = new SpellCheckerSession.SpellCheckerSessionListener() {
+            @Override
+            public void onGetSuggestions(SuggestionsInfo[] results) {
+                SuggestionsInfo si = results != null && results.length > 0 ? results[0] : null;
+                main.post(() -> onSpellResult(si));
+            }
+
+            @Override
+            public void onGetSentenceSuggestions(SentenceSuggestionsInfo[] results) {
+                SuggestionsInfo si = null;
+                if (results != null && results.length > 0 && results[0] != null && results[0].getSuggestionsCount() > 0) {
+                    si = results[0].getSuggestionsInfoAt(0);
+                }
+                final SuggestionsInfo f = si;
+                main.post(() -> onSpellResult(f));
+            }
+        };
+        try {
+            spell = tsm.newSpellCheckerSession(null, new Locale("es", "ES"), l, false);
+            if (spell == null) spell = tsm.newSpellCheckerSession(null, null, l, true);
+        } catch (Exception ignored) {
+            spell = null;
+        }
+    }
+
+    private String currentWord() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return "";
+        CharSequence sel = ic.getSelectedText(0);
+        if (sel != null && sel.length() > 0) return "";
+        CharSequence b = ic.getTextBeforeCursor(48, 0);
+        if (b == null) return "";
+        int i = b.length();
+        while (i > 0) {
+            char c = b.charAt(i - 1);
+            if (Character.isLetter(c) || c == '\'') i--; else break;
+        }
+        return b.subSequence(i, b.length()).toString();
+    }
+
+    private void requestSuggestions() {
+        if (sugBar == null) return;
+        if (!prefs.autocorrect() || !plainTextField()) { clearSugs(); return; }
+        String w = currentWord();
+        if (w.isEmpty()) { clearSugs(); return; }
+        ensureSpell();
+        if (spell == null) { clearSugs(); return; }
+        pendingWord = w;
+        try {
+            spell.getSentenceSuggestions(new TextInfo[]{new TextInfo(w)}, 3);
+        } catch (Exception e) {
+            clearSugs();
+        }
+    }
+
+    private void onSpellResult(SuggestionsInfo si) {
+        String w = currentWord();
+        if (w.isEmpty() || !w.equals(pendingWord)) return;
+        List<String> list = new ArrayList<>();
+        boolean typo = false;
+        if (si != null) {
+            int a = si.getSuggestionsAttributes();
+            typo = (a & SuggestionsInfo.RESULT_ATTR_LOOKS_LIKE_TYPO) != 0
+                    && (a & SuggestionsInfo.RESULT_ATTR_IN_THE_DICTIONARY) == 0;
+            for (int i = 0; i < si.getSuggestionsCount() && list.size() < 3; i++) {
+                String s = si.getSuggestionAt(i);
+                if (s != null && !s.isEmpty() && !s.equalsIgnoreCase(w) && !list.contains(s)) list.add(s);
+            }
+        }
+        sugWord = w;
+        sugList = list.toArray(new String[0]);
+        sugTypo = typo && sugList.length > 0;
+        renderSugs();
+    }
+
+    private void renderSugs() {
+        if (sugBar == null) return;
+        for (int i = 0; i < sugViews.length; i++) {
+            TextView t = sugViews[i];
+            if (i < sugList.length) {
+                t.setText(matchCase(sugWord, sugList[i]));
+                boolean auto = i == 0 && sugTypo;
+                t.setTextColor(auto ? Color.WHITE : C_INK);
+                t.setTypeface(auto ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                t.setBackground(auto ? round(C_ACC, 8) : null);
+            } else {
+                t.setText("");
+                t.setBackground(null);
+            }
+        }
+    }
+
+    private void clearSugs() {
+        sugList = new String[0];
+        sugWord = "";
+        sugTypo = false;
+        pendingWord = "";
+        renderSugs();
+    }
+
+    private static String matchCase(String original, String s) {
+        if (original.isEmpty() || s.isEmpty()) return s;
+        if (original.length() > 1 && original.equals(original.toUpperCase()) && !original.equals(original.toLowerCase())) {
+            return s.toUpperCase();
+        }
+        if (Character.isUpperCase(original.charAt(0))) {
+            return s.substring(0, 1).toUpperCase() + s.substring(1);
+        }
+        return s;
+    }
+
+    private void applySuggestion(String s) {
+        InputConnection ic = getCurrentInputConnection();
+        String w = currentWord();
+        if (ic == null || w.isEmpty()) return;
+        ic.beginBatchEdit();
+        ic.deleteSurroundingText(w.length(), 0);
+        ic.commitText(matchCase(w, s) + " ", 1);
+        ic.endBatchEdit();
+        corrFrom = null;
+        clearSugs();
+        autoShift();
+    }
+
+    private void maybeAutocorrect(String sep) {
+        if (!prefs.autocorrect() || !sugTypo || sugList.length == 0) return;
+        String w = currentWord();
+        if (w.length() < 2 || !w.equals(sugWord)) return;
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        String fixed = matchCase(w, sugList[0]);
+        ic.beginBatchEdit();
+        ic.deleteSurroundingText(w.length(), 0);
+        ic.commitText(fixed, 1);
+        ic.endBatchEdit();
+        corrFrom = w;
+        corrTo = fixed;
+        corrSep = sep;
+    }
+
+    private boolean undoAutocorrect() {
+        if (corrFrom == null) return false;
+        InputConnection ic = getCurrentInputConnection();
+        String expected = corrTo + corrSep;
+        String from = corrFrom;
+        corrFrom = null;
+        if (ic == null) return false;
+        CharSequence b = ic.getTextBeforeCursor(expected.length(), 0);
+        if (b == null || !b.toString().equals(expected)) return false;
+        ic.beginBatchEdit();
+        ic.deleteSurroundingText(expected.length(), 0);
+        ic.commitText(from, 1);
+        ic.endBatchEdit();
+        clearSugs();
+        return true;
     }
 }

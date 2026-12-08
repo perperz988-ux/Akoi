@@ -17,6 +17,11 @@ final class GeminiClient {
 
     static final String DEFAULT_MODEL = "gemini-3.8-flash";
     private static final String BASE = "https://generativelanguage.googleapis.com/v1beta/";
+    /** Vertex AI express mode: some "AQ." keys only work here. */
+    private static final String VERTEX = "https://aiplatform.googleapis.com/v1/publishers/google/";
+
+    /** Keys that turned out to work only on Vertex AI express mode (kept while the keyboard runs). */
+    private static final java.util.Set<String> VERTEX_KEYS = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private GeminiClient() {}
 
@@ -44,17 +49,21 @@ final class GeminiClient {
     static String run(String apiKey, String model, String instruction, String text, Partial partial) throws AiException {
         try {
             String m = model.startsWith("models/") ? model.substring(7) : model;
-            Integer known = WORKING_ATTEMPT.get(m);
-            for (int attempt = known == null ? 0 : known; ; attempt++) {
-                JSONObject think = thinking(attempt);
-                try {
-                    String result = stream(apiKey, m, instruction, text, think, partial);
-                    WORKING_ATTEMPT.put(m, attempt);
-                    return result;
-                } catch (ThinkingRejected e) {
-                    if (think == null) throw new AiException(e.getMessage());
-                    // This model does not accept that thinking setting: try the next one.
+            boolean vertex = VERTEX_KEYS.contains(apiKey);
+            try {
+                return runOn(vertex, apiKey, m, instruction, text, partial);
+            } catch (AuthFailed e) {
+                // AI Studio now also issues "AQ." keys; some of them only work on Vertex AI express mode.
+                if (!vertex && apiKey.startsWith("AQ.")) {
+                    try {
+                        String r = runOn(true, apiKey, m, instruction, text, partial);
+                        VERTEX_KEYS.add(apiKey);
+                        return r;
+                    } catch (AuthFailed e2) {
+                        throw new AiException(e.getMessage());
+                    }
                 }
+                throw new AiException(e.getMessage());
             }
         } catch (AiException e) {
             throw e;
@@ -65,11 +74,33 @@ final class GeminiClient {
         }
     }
 
+    private static String runOn(boolean vertex, String apiKey, String m, String instruction, String text,
+                                Partial partial) throws Exception {
+        String cacheKey = (vertex ? "vertex:" : "") + m;
+        Integer known = WORKING_ATTEMPT.get(cacheKey);
+        for (int attempt = known == null ? 0 : known; ; attempt++) {
+            JSONObject think = thinking(attempt);
+            try {
+                String result = stream(vertex, apiKey, m, instruction, text, think, partial);
+                WORKING_ATTEMPT.put(cacheKey, attempt);
+                return result;
+            } catch (ThinkingRejected e) {
+                if (think == null) throw new AiException(e.getMessage());
+                // This model does not accept that thinking setting: try the next one.
+            }
+        }
+    }
+
     private static final class ThinkingRejected extends Exception {
         ThinkingRejected(String msg) { super(msg); }
     }
 
-    private static String stream(String apiKey, String m, String instruction, String text,
+    /** The key was refused by this server (401/403). */
+    private static final class AuthFailed extends Exception {
+        AuthFailed(String msg) { super(msg); }
+    }
+
+    private static String stream(boolean vertex, String apiKey, String m, String instruction, String text,
                                  JSONObject think, Partial partial) throws Exception {
         JSONObject body = new JSONObject();
         body.put("systemInstruction", new JSONObject()
@@ -81,7 +112,7 @@ final class GeminiClient {
         if (think != null) body.put("generationConfig", new JSONObject().put("thinkingConfig", think));
 
         HttpURLConnection c = (HttpURLConnection) new URL(
-                BASE + "models/" + URLEncoder.encode(m, "UTF-8") + ":streamGenerateContent?alt=sse").openConnection();
+                (vertex ? VERTEX : BASE) + "models/" + URLEncoder.encode(m, "UTF-8") + ":streamGenerateContent?alt=sse").openConnection();
         c.setRequestMethod("POST");
         c.setConnectTimeout(15000);
         c.setReadTimeout(60000);
@@ -100,6 +131,9 @@ final class GeminiClient {
             String msg = errorMessage(code, raw, m);
             if (code == 400 && think != null && raw.toLowerCase().contains("thinking")) {
                 throw new ThinkingRejected(msg);
+            }
+            if (code == 401 || code == 403 || msg.startsWith("Clave API de Gemini no válida")) {
+                throw new AuthFailed(msg);
             }
             throw new AiException(msg);
         }
@@ -206,7 +240,9 @@ final class GeminiClient {
             return "Clave API de Gemini no válida. Cámbiala en la app Teclado Claude.";
         }
         switch (code) {
-            case 403: return "Tu clave de Gemini no tiene permiso. Revísala en Google AI Studio.";
+            case 401:
+            case 403: return "Google ha rechazado tu clave de Gemini (" + code + "). Revisa que esté bien copiada"
+                    + " y que tenga activada la API de Gemini." + (apiMsg.isEmpty() ? "" : " (" + apiMsg + ")");
             case 404: return "El modelo \"" + model + "\" no existe. Elige otro en la app (Cargar modelos).";
             case 429: return "Demasiadas peticiones a Gemini. Espera un momento.";
             case 503: return "Gemini está saturado ahora. Prueba en un rato.";

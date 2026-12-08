@@ -55,6 +55,9 @@ final class Prefs {
     String targetLang() { return sp.getString("target", "Inglés"); }
     void setTargetLang(String l) { sp.edit().putString("target", l).apply(); }
 
+    boolean autocorrect() { return sp.getBoolean("autocorrect", true); }
+    void setAutocorrect(boolean v) { sp.edit().putBoolean("autocorrect", v).apply(); }
+
     boolean vibrate() { return sp.getBoolean("vibrate", true); }
     void setVibrate(boolean v) { sp.edit().putBoolean("vibrate", v).apply(); }
 }
