@@ -131,7 +131,9 @@ public class MainActivity extends Activity {
         }), wrap());
         gRow.addView(button("Conseguir clave", v -> open("https://aistudio.google.com/apikey")), wrap());
         geminiBox.addView(gRow);
-        geminiBox.addView(text("Modelo de Gemini (por defecto " + GeminiClient.DEFAULT_MODEL + "):", 14, C_MUTE, false));
+        geminiBox.addView(text("Modelo de Gemini (por defecto " + GeminiClient.DEFAULT_MODEL + "). "
+                + "Para que vaya rápido, elige uno \"flash-lite\" o \"flash\": salen los primeros en \"Cargar modelos\". "
+                + "Los \"pro\" son más lentos.", 14, C_MUTE, false));
         geminiModelField = new EditText(this);
         geminiModelField.setSingleLine(true);
         geminiModelField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);

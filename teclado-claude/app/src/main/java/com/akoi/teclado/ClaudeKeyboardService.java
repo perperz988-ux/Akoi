@@ -480,7 +480,11 @@ public class ClaudeKeyboardService extends InputMethodService {
         exec.submit(() -> {
             try {
                 String result = gemini
-                        ? GeminiClient.run(key, model, instruction, src)
+                        ? GeminiClient.run(key, model, instruction, src, soFar -> main.post(() -> {
+                            if (id != reqId || !busy) return;
+                            String preview = soFar.length() > 140 ? "…" + soFar.substring(soFar.length() - 140) : soFar;
+                            showStatus(who + " escribe: " + preview + "  (toca para cancelar)", false);
+                        }))
                         : ClaudeClient.run(key, model, instruction, src);
                 main.post(() -> applyResult(id, editor, hasSel, full, result));
             } catch (AiException e) {
