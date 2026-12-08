@@ -7,6 +7,9 @@ on:
       - '.github/workflows/teclado.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -26,3 +29,13 @@ jobs:
         with:
           name: teclado-claude-apk
           path: teclado-claude.apk
+      - name: Save APK in release/ on this branch
+        if: github.event_name == 'push'
+        run: |
+          mkdir -p release
+          cp teclado-claude.apk release/teclado-claude.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add release/teclado-claude.apk
+          git commit -m "Build release/teclado-claude.apk" || exit 0
+          git push origin HEAD:${{ github.ref_name }}
