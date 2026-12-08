@@ -22,8 +22,6 @@ final class ClaudeClient {
 
     private static final String URL_MESSAGES = "https://api.anthropic.com/v1/messages";
 
- solo transfórmalo.";
-
     private ClaudeClient() {}
 
     static String run(String apiKey, String model, Prompt prompt) throws AiException {
