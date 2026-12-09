@@ -82,7 +82,7 @@ export class Vehicle {
     this.hp = def.hp;
     this.pos.set(x, G.world.groundAt(x, z, 60), z);
     if (def.kind === 'boat') this.pos.y = WATER_Y - 0.15;
-    this.heading = heading;
+    this.heading = heading; this.turretYaw = heading;
     this.group.add(this.body);
     this.buildMesh();
     G.scene.add(this.group);
@@ -477,7 +477,7 @@ export class Vehicle {
     this.wheelSpin += (fwd / Math.max(0.2, d.wheelR)) * dt;
     for (const w of this.wheels) w.rotation.x = this.wheelSpin;
     for (const fw of this.frontWheels) fw.rotation.y = this.steer * 0.45;
-    if (this.turret && this.driver?.isPlayer) this.turret.rotation.y = wrapAngle(this.turretYaw - this.heading);
+    if (this.turret) this.turret.rotation.y = wrapAngle(this.turretYaw - this.heading);
     for (const h of this.headlights) h.visible = !this.dead;
     void TMPV;
   }
@@ -486,6 +486,7 @@ export class Vehicle {
     if (this.removed) return;
     this.removed = true;
     if (this.driver) this.driver.remove();
+    for (const p of this.passengers) p.remove();
     G.scene.remove(this.group);
     const i = G.vehicles.indexOf(this); if (i >= 0) G.vehicles.splice(i, 1);
   }

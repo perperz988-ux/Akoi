@@ -9,7 +9,7 @@ import { rand } from './util';
 interface Proj { kind: 'rocket' | 'grenade' | 'shell'; pos: THREE.Vector3; vel: THREE.Vector3; owner: Actor | null; life: number; mesh: THREE.Mesh }
 export interface Hit { t: number; actor: Actor | null; vehicle: Vehicle | null; point: THREE.Vector3 }
 
-const T1 = new THREE.Vector3(), T2 = new THREE.Vector3(), T3 = new THREE.Vector3();
+const T1 = new THREE.Vector3(), T2 = new THREE.Vector3(), T3 = new THREE.Vector3(), T4 = new THREE.Vector3();
 const rocketGeo = new THREE.BoxGeometry(0.18, 0.18, 0.7), grenGeo = new THREE.BoxGeometry(0.2, 0.2, 0.2), shellGeo = new THREE.BoxGeometry(0.3, 0.3, 0.8);
 const projMat = new THREE.MeshBasicMaterial({ color: 0xffd060 }), grenMat = new THREE.MeshLambertMaterial({ color: 0x3a5a2a });
 
@@ -20,7 +20,7 @@ function raySeg(o: THREE.Vector3, d: THREE.Vector3, a: THREE.Vector3, b: THREE.V
   const den = A * C - B * B; let s, t;
   if (den < 1e-6) { s = 0; t = C > 0 ? E / C : 0; } else { s = (B * E - C * D) / den; t = (A * E - B * D) / den; }
   t = Math.max(0, Math.min(1, t)); s = Math.max(0, (t * B - D) / A);
-  const pr = T3.copy(o).addScaledVector(d, s); const ps = T1.copy(a).addScaledVector(u, t);
+  const pr = T3.copy(o).addScaledVector(d, s); const ps = T4.copy(a).addScaledVector(u, t);
   return [pr.distanceTo(ps), s];
 }
 const SA = new THREE.Vector3(), SB = new THREE.Vector3();

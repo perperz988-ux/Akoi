@@ -198,7 +198,7 @@ export class Traffic {
     const v = new Vehicle(VMAP[kind === 'army' ? 'tank' : 'police'], s.x, s.z, s.h);
     v.ai = new RoadAI(kind, s.i, s.j, s.dir);
     const drv = new Npc('cop', copLook(), s.x, s.z); v.enter(drv);
-    if (kind === 'police') { const p2 = new Npc('cop', copLook(), s.x, s.z); v.passengers.push(p2); p2.vehicle = v; p2.dude.setVisible(false); }
+    if (kind === 'police') { const p2 = new Npc('cop', copLook(), s.x, s.z); v.passengers.push(p2); p2.vehicle = v; p2.dude.root.visible = false; }
     v.vel.set(Math.sin(s.h) * 15, 0, Math.cos(s.h) * 15);
     return v;
   }

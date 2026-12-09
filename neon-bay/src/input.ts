@@ -63,17 +63,18 @@ export class Input {
     r.innerHTML = `
       <div class="zone left"></div><div class="zone right"></div>
       <div class="joy"><div class="knob"></div></div>
-      <div class="tbtn" data-a="fire" data-m="foot car air" style="right:24px;bottom:120px;width:86px;height:86px">🔫</div>
-      <div class="tbtn" data-a="jump" data-m="foot" style="right:124px;bottom:40px">⤒</div>
-      <div class="tbtn" data-a="sprint" data-m="foot" style="right:200px;bottom:40px">🏃</div>
-      <div class="tbtn" data-a="enter" data-m="foot car air" style="right:28px;bottom:230px;width:62px;height:62px">🚗</div>
-      <div class="tbtn" data-a="ragdoll" data-m="foot" style="right:112px;bottom:230px;width:54px;height:54px">🤸</div>
-      <div class="tbtn" data-a="nextWeapon" data-m="foot" style="right:28px;bottom:30px;width:62px;height:62px">⟳</div>
-      <div class="tbtn" data-a="handbrake" data-m="car" style="right:124px;bottom:40px">⛐</div>
-      <div class="tbtn" data-a="horn" data-m="car" style="right:200px;bottom:40px">📯</div>
-      <div class="tbtn" data-a="up" data-m="air" style="right:124px;bottom:60px">▲</div>
-      <div class="tbtn" data-a="down" data-m="air" style="right:200px;bottom:30px">▼</div>
-      <div class="tbtn" data-a="camera" data-m="foot car air" style="right:28px;top:110px;width:44px;height:44px;font-size:18px">🎥</div>
+      <div class="tbtn" data-a="fire" data-m="foot car air" style="right:22px;bottom:100px;width:86px;height:86px">🔫</div>
+      <div class="tbtn" data-a="nextWeapon" data-m="foot car" style="right:30px;bottom:22px;width:60px;height:60px">⟳</div>
+      <div class="tbtn" data-a="enter" data-m="foot car air" style="right:124px;bottom:118px;width:62px;height:62px">🚗</div>
+      <div class="tbtn" data-a="jump" data-m="foot" style="right:118px;bottom:26px">⤒</div>
+      <div class="tbtn" data-a="sprint" data-m="foot car" style="right:198px;bottom:26px">🏃</div>
+      <div class="tbtn" data-a="ragdoll" data-m="foot" style="right:204px;bottom:112px;width:54px;height:54px">🤸</div>
+      <div class="tbtn" data-a="down" data-m="foot" style="right:270px;bottom:30px;width:50px;height:50px;font-size:20px">▼</div>
+      <div class="tbtn" data-a="handbrake" data-m="car" style="right:118px;bottom:26px">⛐</div>
+      <div class="tbtn" data-a="horn" data-m="car" style="right:204px;bottom:112px;width:54px;height:54px">📯</div>
+      <div class="tbtn" data-a="up" data-m="air" style="right:118px;bottom:26px">▲</div>
+      <div class="tbtn" data-a="down" data-m="air" style="right:198px;bottom:26px">▼</div>
+      <div class="tbtn" data-a="camera" data-m="foot car air" style="left:20px;top:240px;width:46px;height:46px;font-size:18px">🎥</div>
     `;
     ui.appendChild(r);
     this.touchRoot = r;
