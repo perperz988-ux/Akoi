@@ -15,7 +15,7 @@ import { Mobs, MobType, MOBS } from './mobs';
 import { Inventory } from './inventory';
 import { ITEMS, I, item, mineDrop, digTime, canHarvest, RECIPES } from './items';
 import { U, terrainMaterial, floraMaterial, grassMaterial, oceanMesh, lodPlanet, skyDome, atmosphereShell, cloudLayer, sortClouds, setFogFromSky, buildLandMap } from './render';
-import { Blocks, BK, BLOCK_NAMES, Cell, Site } from './blocks';
+import { Blocks, BK, BLOCK_NAMES, Cell, Site, isSolidPiece } from './blocks';
 
 const BUILD_MODES = ['Auto', 'Pared', 'Suelo', 'Diagonal', 'Inclinada'];
 import { Sfx } from './audio';
@@ -30,7 +30,7 @@ import { buildMoon, moonLandingSpot, upAt, MOON_C, MOON_R, MOON_SOI } from './mo
 import { buildAvatar, buildFPArm, animateAvatar, loadSkinTexture, currentSkinURL, Avatar, nameTag, playerName } from './skin';
 
 export type Mode = 'survival' | 'creative';
-export interface WorldMeta { id: string; name: string; seed: number; mode: Mode; created: number; played: number; remote?: boolean; }
+export interface WorldMeta { id: string; name: string; seed: number; mode: Mode; created: number; played: number; remote?: boolean; peaceful?: boolean; }
 
 /** Another player in a local game. */
 interface Remote { id: string; name: string; avatar: Avatar | null; tex: THREE.Texture | null; tag: THREE.Sprite | null; pos: THREE.Vector3; target: THREE.Vector3; fwd: THREE.Vector3; pitch: number; flying: boolean; swing: number; walk: number; seen: number; }
@@ -224,6 +224,7 @@ export class Game {
     this.world = new World(meta.seed);
     this.player = new Player(this.world);
     this.mobs = new Mobs(this.world);
+    this.mobs.peaceful = !!meta.peaceful;
     this.scene.add(this.mobs.group);
     this.player.onLand = s => this.onLand(s);
     this.player.onStep = () => this.sfx.step(false);
@@ -1052,6 +1053,7 @@ export class Game {
       if (hd?.food !== undefined) { this.eat(hd.id, hd.food, cr); return; }
       if (tg.kind === 'tree' && tg.tree.type === TT.BERRY) { this.chop(tg.tree, cr); return; }
       if (tg.kind === 'block' && tg.cell!.door) { this.useDoor(tg.cell!); return; }
+      if (tg.kind === 'block' && tg.cell!.t === BK.BED && !hd?.block) { this.useBed(tg.cell!); return; }
       if (tg.kind === 'car') { this.enterCar(tg.car!); return; }
       if ((tg.kind === 'terrain' || tg.kind === 'block' || tg.kind === 'city') && hd?.id === I.CAR) {
         const up = tg.p.clone().normalize();
@@ -1061,6 +1063,7 @@ export class Game {
         toast('🚗 Toca el carro con ✋ para subir');
         return;
       }
+      if ((tg.kind === 'terrain' || tg.kind === 'block' || tg.kind === 'city') && hd?.id === I.HOUSE) { this.placeHouse(cr); return; }
       if ((tg.kind === 'terrain' || tg.kind === 'block' || tg.kind === 'city') && hd?.block) { this.placeBlock(hd.block as BK, cr); return; }
       if ((tg.kind === 'terrain' || tg.kind === 'block' || tg.kind === 'city') && hd?.id === I.TORCH) {
         const p = tg.p.clone().addScaledVector(tg.n, 0.05);
@@ -1096,6 +1099,7 @@ export class Game {
     const door = (t as number) === 5 ? 1 : 0; // "Puerta": a door frame with its door
     if (door) t = BK.DOOR;
     if (tg.kind !== 'terrain' && tg.kind !== 'block' && tg.kind !== 'city') return null;
+    if (isSolidPiece(t)) return this.planPiece(t);
     const q = tg.p.clone().addScaledVector(tg.n, 0.05);
     let st = tg.kind === 'block' ? tg.cell!.s : B.siteNear(q);
     if (!st) { const g = tg.p.clone(); st = B.makeSite(g.setLength(g.length() - 0.15), p.fwd); }
@@ -1127,6 +1131,101 @@ export class Game {
     if (!free()) plan.err = 'Ahí ya hay una tabla';
     else if (!p.noclip && cells.some(([jj, tt]) => B.blocksBody(p.pos, 0.3, 1.8, st!, i, jj, k, tt, a))) plan.err = 'Demasiado cerca de ti';
     return plan;
+  }
+
+  /** Stairs and beds: they fill the cell on top of what you aim at, facing away from you. */
+  private planPiece(t: BK) {
+    const tg = this.target, B = this.blocks, p = this.player;
+    const q = tg.p.clone().addScaledVector(tg.n, 0.3);
+    let st = tg.kind === 'block' ? tg.cell!.s : B.siteNear(q);
+    if (!st) { const g = tg.p.clone(); st = B.makeSite(g.setLength(g.length() - 0.05), p.fwd); }
+    const [x, y, z] = B.local(st, q);
+    const lf = p.fwd, lr = lf.dot(st.r), lfw = lf.dot(st.f);
+    const a = Math.abs(lfw) >= Math.abs(lr) ? (lfw > 0 ? 9 : 10) : (lr > 0 ? 11 : 12);
+    const i = Math.floor(x + 0.5), k = Math.floor(z + 0.5), j = Math.floor(y + 0.05);
+    const plan = { st, i, j, k, a, cells: [[j, t]] as [number, BK][], door: 0 } as { st: Site; i: number; j: number; k: number; a: number; cells: [number, BK][]; door: number; err?: string };
+    // a bed also covers the next cell along its length
+    const dk = t === BK.BED ? (a === 9 ? [0, 1] : a === 10 ? [0, -1] : [0]) : [0], di = t === BK.BED ? (a === 11 ? [0, 1] : a === 12 ? [0, -1] : [0]) : [0];
+    let busy = false;
+    for (const ii of di) for (const kk of dk) for (let aa = 9; aa <= 12; aa++) if (B.get(st, i + ii, j, k + kk, aa)) busy = true;
+    if (busy) plan.err = 'Ahí ya hay algo';
+    else if (!p.noclip && B.blocksBody(p.pos, 0.3, 1.8, st, i, j, k, t, a)) plan.err = 'Demasiado cerca de ti';
+    return plan;
+  }
+
+  /** Lie down in a bed: it becomes your respawn point, and at night you sleep until morning. */
+  private useBed(c: Cell) {
+    const B = this.blocks, ctr = B.center(c, new THREE.Vector3());
+    this.spawn.copy(ctr).addScaledVector(ctr.clone().normalize(), 0.7);
+    const h = gameDate(this.time, this.player.pos).hour;
+    if (h >= 19 || h < 6) {
+      if (net.role === 'guest') { toast('🛏 Punto de reaparición fijado · solo el anfitrión puede pasar la noche'); return; }
+      const fade = document.createElement('div');
+      fade.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity .8s;z-index:50;pointer-events:none;display:flex;align-items:center;justify-content:center;color:#fff;font:600 22px system-ui';
+      fade.textContent = '💤 Durmiendo...';
+      document.body.appendChild(fade);
+      requestAnimationFrame(() => { fade.style.opacity = '1'; });
+      setTimeout(() => {
+        let t = timeForHour(this.time, this.player.pos, 7);
+        while (t <= this.time) t += DAY_LENGTH;
+        this.time = t;
+        if (net.active) net.send({ t: 'time', time: this.time });
+        for (const m of [...this.mobs.list]) if (MOBS[m.type].burns) this.mobs.remove(m);
+        fade.style.opacity = '0';
+        setTimeout(() => fade.remove(), 900);
+        toast('☀️ ¡Buenos días! Tu cama es tu punto de reaparición');
+      }, 1400);
+    } else toast('🛏 Punto de reaparición fijado · puedes dormir de noche (19:00–6:00)');
+    this.sfx.place();
+  }
+
+  /** A ready-made wooden house (4 × 4 m) in front of you: floor, walls with a door and windows, ceiling, a gabled roof and a bed. */
+  private placeHouse(cr: boolean) {
+    const tg = this.target, B = this.blocks, p = this.player;
+    const up = tg.p.clone().normalize();
+    if (tg.n.dot(up) < 0.5) { toast('Pon la casa sobre el suelo'); return; }
+    // the front wall goes 1 m past the spot you aim at; the house is centred on your line of sight
+    const o = tg.p.clone().addScaledVector(p.fwd.clone().addScaledVector(up, -p.fwd.dot(up)).normalize(), 1.5);
+    o.setLength(o.length() - 0.1);
+    // the floor sits at the ground height in the middle; the plot is levelled: earth above it is dug out, holes below are filled
+    const st = B.makeSite(o, p.fwd);
+    const mid = o.clone().addScaledVector(st.r, -0.5).addScaledVector(st.f, 1.5).addScaledVector(st.u, 4);
+    const dm = this.world.raycast(mid.x, mid.y, mid.z, -st.u.x, -st.u.y, -st.u.z, 12);
+    if (dm >= 0) st.o.addScaledVector(st.u, 4 - dm - 0.05);
+    const touched = new Set<Chunk>();
+    const sculpt = (op: Op) => { for (const c of this.world.sculpt(op)) touched.add(c); if (net.active) net.send({ t: 'op', op }); };
+    for (let i = -2; i <= 1; i++) for (let k = 0; k <= 3; k++) {
+      const q = st.o.clone().addScaledVector(st.r, i).addScaledVector(st.f, k);
+      sculpt({ x: q.x + st.u.x * 0.6, y: q.y + st.u.y * 0.6, z: q.z + st.u.z * 0.6, r: 0.9, add: false, mat: 0, pit: 0.75 });
+      const f = q.clone().addScaledVector(st.u, -1.25);
+      sculpt({ x: f.x, y: f.y, z: f.z, r: 1.2, add: true, mat: M.DIRT }); // packed earth: no grass through the floor
+    }
+    for (const c of touched) this.remesh(c);
+    B.sites.push(st);
+    const cells: [number, number, number, BK, number, number][] = []; // i j k type ori door
+    const I0 = -2, I1 = 1, K0 = 0, K1 = 3;
+    for (let i = I0; i <= I1; i++) for (let k = K0; k <= K1; k++) { cells.push([i, 0, k, BK.PLANKS, 2, 0]); cells.push([i, 2, k, BK.PLANKS, 2, 0]); }
+    for (let i = I0; i <= I1; i++) {
+      // front: door in the middle-left, a window to the right; back: two windows
+      if (i === -1) { cells.push([i, 0, K0, BK.DOOR, 0, 1]); cells.push([i, 1, K0, BK.DOOR_TOP, 0, 1]); }
+      else { cells.push([i, 0, K0, BK.PLANKS, 0, 0]); cells.push([i, 1, K0, i === 1 ? BK.WINDOW : BK.PLANKS, 0, 0]); }
+      cells.push([i, 0, K1 + 1, BK.PLANKS, 0, 0]); cells.push([i, 1, K1 + 1, i === I0 || i === I1 ? BK.WINDOW : BK.PLANKS, 0, 0]);
+      // roof: two slopes meeting over the middle
+      cells.push([i, 2, K0, BK.PLANKS, 5, 0]); cells.push([i, 3, K0 + 1, BK.PLANKS, 5, 0]);
+      cells.push([i, 2, K1, BK.PLANKS, 6, 0]); cells.push([i, 3, K1 - 1, BK.PLANKS, 6, 0]);
+    }
+    for (let k = K0; k <= K1; k++) for (const i of [I0, I1 + 1]) { cells.push([i, 0, k, BK.PLANKS, 1, 0]); cells.push([i, 1, k, k === 1 || k === 2 ? BK.WINDOW : BK.PLANKS, 1, 0]); }
+    // the gable ends: walls under the roof
+    for (const i of [I0, I1 + 1]) for (const k of [K0 + 1, K1 - 1]) cells.push([i, 2, k, BK.PLANKS, 1, 0]);
+    // a bed in the back corner
+    cells.push([I1, 0, K1 - 1, BK.BED, 9, 0]);
+    for (const [i, j, k, t, a, d] of cells) {
+      B.add(st, i, j, k, t, a, d);
+      if (net.active) net.send({ t: 'blk', a: 1, s: B.siteData(st), c: [i, j, k, t, a, d] });
+    }
+    this.sfx.place();
+    toast('🏠 ¡Casa lista! Toca la puerta con ✋ para abrirla');
+    if (!cr) this.inv.consumeHeld();
   }
 
   /** Puts the held panel where the preview shows it. */
@@ -1278,7 +1377,7 @@ export class Game {
     B.remove(c);
     this.debris(p, 0xb88a58, 14);
     this.sfx.chop();
-    if (!cr) this.give(t === BK.WINDOW ? I.WINDOW_BLOCK : t === BK.DOOR ? (c.door ? I.DOOR_LEAF : I.DOOR_BLOCK) : I.PLANK_BLOCK, 1);
+    if (!cr) this.give(t === BK.WINDOW ? I.WINDOW_BLOCK : t === BK.DOOR ? (c.door ? I.DOOR_LEAF : I.DOOR_BLOCK) : t === BK.STAIRS ? I.STAIRS : t === BK.BED ? I.BED : I.PLANK_BLOCK, 1);
   }
 
   private digTerrain(p: THREE.Vector3, mat: M, cr: boolean) {

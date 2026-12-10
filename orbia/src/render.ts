@@ -465,6 +465,24 @@ export function blockMaterial(trim: boolean): THREE.ShaderMaterial {
       }`,
   });
 }
+/** Soft fabric in one colour (bed blankets, pillows) with a faint weave. */
+export function clothMaterial(color: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...U, uCol: { value: new THREE.Color(color) } } as any,
+    vertexShader: /* glsl */`${WARP}
+      varying vec3 vN; varying vec3 vW; varying vec2 vUv;
+      void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normal; vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4(flatWarp(w.xyz), 1.0); }`,
+    fragmentShader: /* glsl */`
+      uniform vec3 uCol;
+      varying vec3 vN; varying vec3 vW; varying vec2 vUv;
+      ${LIGHT_FN}
+      void main(){
+        float wv = 0.93 + 0.07 * sin(vUv.x * 140.0) * sin(vUv.y * 140.0);
+        vec3 c = shade(uCol * wv, normalize(vN), vW, 1.0);
+        gl_FragColor = vec4(fog(c, vW), 1.0);
+      }`,
+  });
+}
 export function glassMaterial(): THREE.Material {
   return new THREE.MeshBasicMaterial({ color: 0xc9e6f2, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
 }

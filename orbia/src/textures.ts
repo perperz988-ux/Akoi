@@ -246,6 +246,26 @@ export function itemIcon(id: number): string {
         g.fillStyle = '#fff6c8'; g.fillRect(40, 24, 3, 3);
         break;
       }
+      case 'stairs': {
+        for (let n = 0; n < 4; n++) { g.fillStyle = n % 2 ? '#c98d50' : '#d79c5e'; g.fillRect(6 + n * 9, 40 - (n + 1) * 9, 36 - n * 9, 9); g.fillStyle = '#e4b276'; g.fillRect(6 + n * 9, 40 - (n + 1) * 9, 36 - n * 9, 2); }
+        g.strokeStyle = 'rgba(70,40,15,.6)'; g.lineWidth = 1; g.strokeRect(6, 4, 36, 36); break;
+      }
+      case 'bed': {
+        g.fillStyle = '#7a4e2a'; g.fillRect(4, 14, 5, 26); g.fillRect(4, 32, 40, 5); g.fillRect(39, 24, 5, 16);
+        g.fillStyle = '#f2efe6'; g.fillRect(9, 22, 10, 10);
+        g.fillStyle = '#b8323a'; g.fillRect(18, 24, 21, 9); g.fillStyle = '#d24a52'; g.fillRect(18, 24, 21, 3); break;
+      }
+      case 'house': {
+        g.fillStyle = '#d79c5e'; g.fillRect(9, 22, 30, 20);
+        g.fillStyle = '#8a3a2a'; g.beginPath(); g.moveTo(4, 24); g.lineTo(24, 6); g.lineTo(44, 24); g.closePath(); g.fill();
+        g.fillStyle = '#6a4428'; g.fillRect(20, 29, 8, 13); g.fillStyle = '#2c3644'; g.fillRect(31, 27, 6, 6); g.fillRect(11, 27, 6, 6); break;
+      }
+      case 'wool': g.fillStyle = '#f4f1ea'; for (const [x, y] of [[17, 20], [29, 19], [23, 30], [14, 30], [33, 30]]) { g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill(); } g.strokeStyle = 'rgba(0,0,0,.12)'; g.lineWidth = 1; g.beginPath(); g.arc(23, 25, 14, 0, 7); g.stroke(); break;
+      case 'honey': {
+        g.fillStyle = 'rgba(220,235,245,.9)'; g.beginPath(); if ((g as any).roundRect) (g as any).roundRect(12, 12, 24, 30, 5); else g.rect(12, 12, 24, 30); g.fill();
+        g.fillStyle = '#f2a51a'; g.fillRect(14, 20, 20, 20); g.fillStyle = '#ffc94a'; g.fillRect(16, 22, 5, 14);
+        g.fillStyle = '#8a5a32'; g.fillRect(14, 7, 20, 6); break;
+      }
       case 'stick': g.strokeStyle = hex(col); g.lineWidth = 5; g.beginPath(); g.moveTo(12, 38); g.lineTo(36, 10); g.stroke(); break;
       case 'lump': g.fillStyle = hex(col); g.beginPath(); g.moveTo(10, 30); g.lineTo(18, 12); g.lineTo(34, 10); g.lineTo(40, 28); g.lineTo(28, 40); g.closePath(); g.fill(); g.fillStyle = hex(col, 1.4); g.fillRect(20, 16, 6, 4); break;
       case 'ingot': g.fillStyle = hex(col, 0.8); g.beginPath(); g.moveTo(6, 32); g.lineTo(14, 20); g.lineTo(42, 20); g.lineTo(42, 32); g.closePath(); g.fill(); g.fillStyle = hex(col, 1.15); g.fillRect(14, 20, 28, 6); break;

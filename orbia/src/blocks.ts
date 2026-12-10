@@ -5,11 +5,13 @@
 // diagonal walls across a cell and sloped panels for roofs and ramps.
 // Three kinds: solid planks (no gaps), planks with an open wooden window and a door frame two panels tall.
 import * as THREE from 'three';
-import { blockMaterial } from './render';
+import { blockMaterial, clothMaterial } from './render';
 import { caster } from './shadows';
 
-export const enum BK { PLANKS = 1, WINDOW = 2, DOOR = 3, DOOR_TOP = 4 }
-export const BLOCK_NAMES: Record<number, string> = { 1: 'Pared de tablas', 2: 'Pared con ventana', 3: 'Marco de puerta', 4: 'Marco de puerta' };
+export const enum BK { PLANKS = 1, WINDOW = 2, DOOR = 3, DOOR_TOP = 4, STAIRS = 6, BED = 7 }
+export const BLOCK_NAMES: Record<number, string> = { 1: 'Pared de tablas', 2: 'Pared con ventana', 3: 'Marco de puerta', 4: 'Marco de puerta', 6: 'Escalera', 7: 'Cama' };
+/** Pieces that fill a cell (stairs, beds) instead of being a thin board: they use the upright orientations 9..12. */
+export const isSolidPiece = (t: number) => t === BK.STAIRS || t === BK.BED;
 
 export interface Site { id: string; o: THREE.Vector3; r: THREE.Vector3; u: THREE.Vector3; f: THREE.Vector3; rad?: number; }
 /** rot is the panel's position (see ORI); door: 0 none, 1 closed door leaf, 2 open. */
@@ -20,7 +22,8 @@ interface Frame { o: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; z: THREE
 type Box = [number, number, number, number, number, number]; // x0 y0 z0 x1 y1 z1
 const T = 0.05, TT = 0.075, FRAME = 0.12, R2 = Math.SQRT2, H = Math.SQRT1_2;
 /** Parts of each panel in panel space: x across (0..1), y up (0..1), z through the thickness (centred on 0). */
-function parts(t: BK, door = 0): { wood: Box[]; trim: Box[]; leaf?: Box[] } {
+interface Parts { wood: Box[]; trim: Box[]; leaf?: Box[]; cloth?: Box[]; pillow?: Box[] }
+function parts(t: BK, door = 0): Parts {
   const p = baseParts(t);
   if (door && (t === BK.DOOR || t === BK.DOOR_TOP)) {
     const top = t === BK.DOOR ? 1 : 0.81, L = 1 - 2 * FRAME;
@@ -31,8 +34,22 @@ function parts(t: BK, door = 0): { wood: Box[]; trim: Box[]; leaf?: Box[] } {
   }
   return p;
 }
-function baseParts(t: BK): { wood: Box[]; trim: Box[]; leaf?: Box[] } {
+function baseParts(t: BK): Parts {
   switch (t) {
+    case BK.STAIRS: { // four steps climbing along z (panel space = cell space here)
+      const wood: Box[] = [], trim: Box[] = [];
+      for (let n = 0; n < 4; n++) { wood.push([0, 0, n / 4, 1, (n + 1) / 4 - 0.03, (n + 1) / 4]); trim.push([0, (n + 1) / 4 - 0.03, n / 4 - 0.02, 1, (n + 1) / 4, (n + 1) / 4]); }
+      return { wood, trim };
+    }
+    case BK.BED: { // two cells long: wooden frame, mattress and blanket, pillow at the head (z = 0)
+      return {
+        wood: [[0.05, 0, 0.05, 0.17, 0.32, 0.17], [0.83, 0, 0.05, 0.95, 0.32, 0.17], [0.05, 0, 1.83, 0.17, 0.32, 1.95], [0.83, 0, 1.83, 0.95, 0.32, 1.95],
+          [0.05, 0.2, 0.05, 0.95, 0.32, 1.95]],
+        trim: [[0.03, 0.2, -0.02, 0.97, 0.72, 0.06], [0.03, 0.2, 1.92, 0.97, 0.45, 1.98]], // headboard, footboard
+        cloth: [[0.08, 0.32, 0.55, 0.92, 0.5, 1.9]],
+        pillow: [[0.15, 0.32, 0.1, 0.85, 0.48, 0.5]],
+      };
+    }
     case BK.WINDOW: {
       const x0 = 0.2, x1 = 0.8, y0 = 0.28, y1 = 0.82;
       return {
@@ -56,8 +73,11 @@ function baseParts(t: BK): { wood: Box[]; trim: Box[]; leaf?: Box[] } {
     default: return { wood: [[0, 0, -T, 1, 1, T]], trim: [] };
   }
 }
+const allParts = (p: Parts) => [...p.wood, ...p.trim, ...(p.leaf ?? []), ...(p.cloth ?? []), ...(p.pillow ?? [])];
 /** Collision boxes: the wood (the door frame lets you walk through; its lintel is above your head). */
 function solids(c: Cell): Box[] {
+  if (c.t === BK.BED) return [[0.03, 0, 0, 0.97, 0.5, 1.98]];
+  if (c.t === BK.STAIRS) return parts(c.t).wood.map(b => [b[0], b[1], b[2], b[3], b[4] + 0.03, b[5]] as Box);
   const p = parts(c.t, c.door);
   return [...(c.t === BK.DOOR_TOP ? p.wood.slice(0, 2) : p.wood), ...(p.leaf ?? [])];
 }
@@ -75,6 +95,11 @@ export const ORI: Ori[] = [
   { o: [0, 0, 1], x: [1, 0, 0], y: [0, H, -H], z: [0, H, H], sx: 1, sy: R2 },      // 6 slope rising to -f
   { o: [0, 0, 0], x: [0, 0, 1], y: [H, H, 0], z: [-H, H, 0], sx: 1, sy: R2 },      // 7 slope rising to +r
   { o: [1, 0, 0], x: [0, 0, 1], y: [-H, H, 0], z: [H, H, 0], sx: 1, sy: R2 },      // 8 slope rising to -r
+  // upright pieces (stairs, beds): y up, z is the way they face / climb
+  { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1], sx: 1, sy: 1 },        // 9  toward +f
+  { o: [1, 0, 1], x: [-1, 0, 0], y: [0, 1, 0], z: [0, 0, -1], sx: 1, sy: 1 },      // 10 toward -f
+  { o: [0, 0, 1], x: [0, 0, -1], y: [0, 1, 0], z: [1, 0, 0], sx: 1, sy: 1 },       // 11 toward +r
+  { o: [1, 0, 0], x: [0, 0, 1], y: [0, 1, 0], z: [-1, 0, 0], sx: 1, sy: 1 },       // 12 toward -r
 ];
 
 const key = (s: Site, i: number, j: number, k: number, a: number) => `${s.id}|${i},${j},${k},${a}`;
@@ -84,18 +109,18 @@ export class Blocks {
   sites: Site[] = [];
   cells = new Map<string, Cell>();
   group = new THREE.Group();
-  private meshes = new Map<string, { wood: THREE.Mesh; trim: THREE.Mesh; leaf: THREE.Mesh }>();
+  private meshes = new Map<string, Record<'wood' | 'trim' | 'leaf' | 'cloth' | 'pillow', THREE.Mesh>>();
   private dirtySites = new Set<string>();
   private dirty = true;
   /** Cities already built in this world (so they are not built twice). */
   gen = new Set<string>();
   onChange: () => void = () => { };
 
-  private mats = [blockMaterial(false), blockMaterial(true)];
+  private mats = [blockMaterial(false), blockMaterial(true), clothMaterial(0xb8323a), clothMaterial(0xf2efe6)];
 
   clear() {
     this.sites = []; this.cells.clear(); this.gen.clear(); this.dirty = true;
-    for (const m of this.meshes.values()) for (const x of [m.wood, m.trim, m.leaf]) { this.group.remove(x); x.geometry.dispose(); }
+    for (const m of this.meshes.values()) for (const x of Object.values(m)) { this.group.remove(x); x.geometry.dispose(); }
     this.meshes.clear(); this.dirtySites.clear();
   }
   private touch(s: Site) { this.dirtySites.add(s.id); this.dirty = true; }
@@ -197,20 +222,18 @@ export class Blocks {
     for (const id of this.dirtySites) {
       let m = this.meshes.get(id);
       const list = by.get(id);
-      if (!list) { if (m) { for (const x of [m.wood, m.trim, m.leaf]) { this.group.remove(x); x.geometry.dispose(); } this.meshes.delete(id); } continue; }
+      if (!list) { if (m) { for (const x of Object.values(m)) { this.group.remove(x); x.geometry.dispose(); } this.meshes.delete(id); } continue; }
       if (!m) {
         const mk = (mat: THREE.Material) => { const x = new THREE.Mesh(new THREE.BufferGeometry(), mat); x.frustumCulled = false; caster(x); this.group.add(x); return x; };
-        m = { wood: mk(this.mats[0]), trim: mk(this.mats[1]), leaf: mk(this.mats[1]) };
+        m = { wood: mk(this.mats[0]), trim: mk(this.mats[1]), leaf: mk(this.mats[1]), cloth: mk(this.mats[2]), pillow: mk(this.mats[3]) };
         this.meshes.set(id, m);
       }
-      const W: number[][] = [[], [], []], Tr: number[][] = [[], [], []], Lf: number[][] = [[], [], []]; // pos, normal, uv
+      const out = { wood: [[], [], []], trim: [[], [], []], leaf: [[], [], []], cloth: [[], [], []], pillow: [[], [], []] } as Record<keyof Parts, number[][]>; // pos, normal, uv
       for (const c of list) {
         const pr = parts(c.t, c.door), F = this.fr(c);
-        for (const b of pr.wood) this.emit(W, c.s, F, b);
-        for (const b of pr.trim) this.emit(Tr, c.s, F, b);
-        for (const b of pr.leaf ?? []) this.emit(Lf, c.s, F, b);
+        for (const kk of Object.keys(out) as (keyof Parts)[]) for (const b of pr[kk] ?? []) this.emit(out[kk], c.s, F, b);
       }
-      for (const [x, a] of [[m.wood, W], [m.trim, Tr], [m.leaf, Lf]] as [THREE.Mesh, number[][]][]) { x.geometry.dispose(); x.geometry = Blocks.geom(a); }
+      for (const kk of Object.keys(out) as (keyof Parts)[]) { const x = m[kk]; x.geometry.dispose(); x.geometry = Blocks.geom(out[kk]); }
     }
     this.dirtySites.clear();
   }
@@ -227,7 +250,7 @@ export class Blocks {
     const out: number[][] = [[], [], []];
     for (const [j, t] of cells) {
       const F = this.frame(s, i, j, k, a), pr = parts(t, door);
-      for (const b of [...pr.wood, ...pr.trim, ...(pr.leaf ?? [])]) this.emit(out, s, F, b);
+      for (const b of allParts(pr)) this.emit(out, s, F, b);
     }
     return Blocks.geom(out);
   }
@@ -251,7 +274,7 @@ export class Blocks {
       const lo = v1.copy(o).sub(F.o);
       const O = [lo.dot(F.x), lo.dot(F.y), lo.dot(F.z)], D = [d.dot(F.x), d.dot(F.y), d.dot(F.z)];
       const pr = parts(c.t, c.door);
-      for (const b0 of [...pr.wood, ...pr.trim, ...(pr.leaf ?? [])]) {
+      for (const b0 of allParts(pr)) {
         const b = Blocks.scaled(b0, F);
         let t0 = 0, t1 = best ? best.t : max, ax = -1, sgn = 0, ok = true;
         for (let a = 0; a < 3 && ok; a++) {

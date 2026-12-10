@@ -80,6 +80,11 @@ export function buildDOM(root: HTMLElement) {
     <button data-m="survival" class="on">Supervivencia<small>Vida, hambre, recolecta y fabrica</small></button>
     <button data-m="creative">Creativo<small>Todo ilimitado + MOD menu</small></button>
   </div>
+  <label class="f">Animales y monstruos</label>
+  <div class="seg" id="nwDiff">
+    <button data-d="normal" class="on">Normal<small>Monstruos de noche y animales peligrosos</small></button>
+    <button data-d="peaceful">Pasivo<small>Nada te ataca</small></button>
+  </div>
   <button class="btn primary" id="nwGo" style="margin-top:16px">Crear planeta</button>
 </div></div>
 
@@ -119,6 +124,8 @@ export function buildDOM(root: HTMLElement) {
   <button class="btn primary" id="pResume">Continuar</button>
   <label class="f">Modo de juego</label>
   <div class="seg" id="pMode"><button data-m="survival">Supervivencia</button><button data-m="creative">Creativo</button></div>
+  <label class="f">Animales y monstruos</label>
+  <div class="seg" id="pDiff"><button data-d="normal">Normal</button><button data-d="peaceful">Pasivo</button></div>
   <button class="btn" id="pSave">💾 Guardar mundo</button>
   <button class="btn" id="pLan">👥 Partida local (Wi-Fi)</button>
   <button class="btn" id="pChar">👤 Personaje y skins</button>

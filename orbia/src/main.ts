@@ -119,11 +119,16 @@ $('nwMode').querySelectorAll<HTMLElement>('button').forEach(b => b.addEventListe
   nwMode = b.dataset.m as Mode;
   $('nwMode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
 }));
+let nwPeaceful = false;
+$('nwDiff').querySelectorAll<HTMLElement>('button').forEach(b => b.addEventListener('click', () => {
+  nwPeaceful = b.dataset.d === 'peaceful';
+  $('nwDiff').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+}));
 $('nwGo').addEventListener('click', () => {
   const name = ($('nwName') as HTMLInputElement).value.trim() || planetIdea();
   const sTxt = ($('nwSeed') as HTMLInputElement).value.trim();
   const seed = sTxt ? (/^\d+$/.test(sTxt) ? +sTxt % 2147483647 : hashString(sTxt) % 2147483647) : Math.floor(Math.random() * 999999);
-  const w: WorldMeta = { id: Date.now().toString(36), name, seed, mode: nwMode, created: Date.now(), played: Date.now() };
+  const w: WorldMeta = { id: Date.now().toString(36), name, seed, mode: nwMode, created: Date.now(), played: Date.now(), peaceful: nwPeaceful };
   launch(w, null);
 });
 
@@ -197,6 +202,7 @@ const pause = () => {
   if (!game.running) return;
   game.paused = true; game.input.release(); document.exitPointerLock?.();
   $('pMode').querySelectorAll<HTMLElement>('button').forEach(b => b.classList.toggle('on', b.dataset.m === game.meta.mode));
+  $('pDiff').querySelectorAll<HTMLElement>('button').forEach(b => b.classList.toggle('on', (b.dataset.d === 'peaceful') === !!game.meta.peaceful));
   show('pause');
 };
 $('bPause').addEventListener('click', pause);
@@ -269,6 +275,13 @@ $('pMode').querySelectorAll<HTMLElement>('button').forEach(b => b.addEventListen
   $('pMode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
   game.applyMode(); game.renderHotbar();
   toast(game.meta.mode === 'creative' ? 'Modo Creativo: el MOD menu está disponible' : 'Modo Supervivencia');
+}));
+$('pDiff').querySelectorAll<HTMLElement>('button').forEach(b => b.addEventListener('click', () => {
+  game.meta.peaceful = b.dataset.d === 'peaceful';
+  game.mobs.peaceful = game.meta.peaceful;
+  $('pDiff').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  game.save();
+  toast(game.meta.peaceful ? '🕊 Modo pasivo: nada te ataca' : 'Modo normal: cuidado de noche');
 }));
 $('pQuit').addEventListener('click', () => { hide('pause'); hide('hud'); game.stop(); show('title'); });
 $('dRespawn').addEventListener('click', () => game.respawn());

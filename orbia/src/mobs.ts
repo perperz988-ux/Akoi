@@ -1,22 +1,25 @@
-// Creatures. Passive animals per biome (Lanudo, Jabalí, Gallina, Conejo, Venado, Pez, Pingüino, Camello),
-// neutral Lobo (bites back), and hostiles that come out at night or in dark caves (Sombra, Tejedora,
-// Babosa). Every mob is saved with the world.
+// Creatures. Farm and wild animals per biome (Oveja, Vaca, Cerdo, Gallina, Jabalí, Conejo, Venado, Pez,
+// Pingüino, Camello), neutral Lobo and Abeja (they bite / sting back; bees give honey), dangerous animals
+// that hunt you day and night in their biomes (Oso, Escorpión, Caimán, Araña) and monsters that come out
+// at night or in dark caves (Sombra, Babosa). Peaceful mode turns every threat off. Every mob is saved.
 import * as THREE from 'three';
 import { World } from './world';
 import { SEA_R, GRAVITY } from './config';
 import { Biome } from './terrain';
 import { caster } from './shadows';
 
-export const enum MobType { WOOLY, BOAR, SHADE, HEN, RABBIT, DEER, FISH, PENGUIN, CAMEL, WOLF, SPIDER, SLIME }
+export const enum MobType { WOOLY, BOAR, SHADE, HEN, RABBIT, DEER, FISH, PENGUIN, CAMEL, WOLF, SPIDER, SLIME, COW, PIG, BEE, BEAR, SCORPION, CROC }
 
 interface MobDef {
   name: string; hp: number; speed: number; run: number; r: number; h: number;
   kind: 'passive' | 'neutral' | 'hostile'; dmg?: number; burns?: boolean; hop?: boolean; swim?: boolean; shy?: number;
+  fly?: boolean;   // hovers above the ground (bees)
+  wild?: boolean;  // a dangerous animal: hunts you day and night where it lives, if it sees you
   drops: [number, number, number][]; // item, min, max
 }
-const MEAT = 131, FIBER = 109, COAL = 101, STRING = 109, BONE = 100;
+const MEAT = 131, FIBER = 109, COAL = 101, STRING = 109, BONE = 100, WOOL = 158, HONEY = 159;
 export const MOBS: MobDef[] = [];
-MOBS[MobType.WOOLY] = { name: 'Lanudo', hp: 8, speed: 1.4, run: 5.5, r: 0.75, h: 0.8, kind: 'passive', drops: [[MEAT, 1, 2], [FIBER, 1, 3]] };
+MOBS[MobType.WOOLY] = { name: 'Oveja', hp: 8, speed: 1.4, run: 5.5, r: 0.75, h: 0.8, kind: 'passive', drops: [[MEAT, 1, 2], [WOOL, 1, 3]] };
 MOBS[MobType.BOAR] = { name: 'Jabalí', hp: 12, speed: 1.6, run: 6, r: 0.7, h: 0.7, kind: 'passive', drops: [[MEAT, 2, 3]] };
 MOBS[MobType.SHADE] = { name: 'Sombra', hp: 20, speed: 1.0, run: 3.7, r: 0.6, h: 1.1, kind: 'hostile', dmg: 3, burns: true, drops: [[COAL, 1, 2]] };
 MOBS[MobType.HEN] = { name: 'Gallina', hp: 4, speed: 1.1, run: 4.5, r: 0.45, h: 0.45, kind: 'passive', drops: [[MEAT, 1, 1], [FIBER, 1, 2]] };
@@ -26,24 +29,38 @@ MOBS[MobType.FISH] = { name: 'Pez', hp: 3, speed: 1.6, run: 4, r: 0.4, h: 0, kin
 MOBS[MobType.PENGUIN] = { name: 'Pingüino', hp: 6, speed: 0.9, run: 2.5, r: 0.45, h: 0.5, kind: 'passive', drops: [[MEAT, 1, 1]] };
 MOBS[MobType.CAMEL] = { name: 'Camello', hp: 16, speed: 1.3, run: 5, r: 0.9, h: 1.3, kind: 'passive', drops: [[MEAT, 2, 4], [FIBER, 1, 2]] };
 MOBS[MobType.WOLF] = { name: 'Lobo', hp: 14, speed: 1.8, run: 6.5, r: 0.6, h: 0.65, kind: 'neutral', dmg: 2, drops: [[BONE, 1, 2]] };
-MOBS[MobType.SPIDER] = { name: 'Tejedora', hp: 12, speed: 1.4, run: 5.2, r: 0.7, h: 0.45, kind: 'hostile', dmg: 2, burns: true, drops: [[STRING, 1, 3]] };
+MOBS[MobType.SPIDER] = { name: 'Araña', hp: 12, speed: 1.4, run: 5.2, r: 0.7, h: 0.45, kind: 'hostile', dmg: 2, drops: [[STRING, 1, 3]] };
+MOBS[MobType.COW] = { name: 'Vaca', hp: 12, speed: 1.1, run: 4.5, r: 0.85, h: 0.9, kind: 'passive', drops: [[MEAT, 2, 3]] };
+MOBS[MobType.PIG] = { name: 'Cerdo', hp: 10, speed: 1.2, run: 5, r: 0.65, h: 0.6, kind: 'passive', drops: [[MEAT, 2, 3]] };
+MOBS[MobType.BEE] = { name: 'Abeja', hp: 3, speed: 1.6, run: 5, r: 0.35, h: 0.15, kind: 'neutral', dmg: 1, fly: true, drops: [[HONEY, 1, 2]] };
+MOBS[MobType.BEAR] = { name: 'Oso', hp: 26, speed: 1.2, run: 6.2, r: 0.95, h: 1.0, kind: 'hostile', wild: true, dmg: 4, drops: [[MEAT, 3, 4]] };
+MOBS[MobType.SCORPION] = { name: 'Escorpión', hp: 12, speed: 1.3, run: 5.8, r: 0.65, h: 0.35, kind: 'hostile', wild: true, dmg: 3, drops: [[STRING, 1, 2]] };
+MOBS[MobType.CROC] = { name: 'Caimán', hp: 18, speed: 0.9, run: 5.5, r: 0.85, h: 0.35, kind: 'hostile', wild: true, dmg: 4, drops: [[MEAT, 2, 3]] };
 MOBS[MobType.SLIME] = { name: 'Babosa', hp: 10, speed: 1.2, run: 3.2, r: 0.55, h: 0.5, kind: 'hostile', dmg: 2, hop: true, drops: [[FIBER, 1, 2], [COAL, 0, 1]] };
 
 /** Which animals live where. */
 const BY_BIOME: Partial<Record<Biome, MobType[]>> = {
-  [Biome.PLAINS]: [MobType.WOOLY, MobType.HEN, MobType.RABBIT, MobType.BOAR],
-  [Biome.FOREST]: [MobType.BOAR, MobType.DEER, MobType.RABBIT, MobType.WOOLY],
-  [Biome.BIRCH]: [MobType.DEER, MobType.RABBIT, MobType.HEN],
+  [Biome.PLAINS]: [MobType.WOOLY, MobType.HEN, MobType.COW, MobType.PIG, MobType.BEE, MobType.RABBIT],
+  [Biome.FOREST]: [MobType.PIG, MobType.DEER, MobType.COW, MobType.BEE, MobType.WOOLY, MobType.BOAR],
+  [Biome.BIRCH]: [MobType.DEER, MobType.BEE, MobType.HEN, MobType.COW, MobType.PIG],
   [Biome.TAIGA]: [MobType.DEER, MobType.WOLF, MobType.RABBIT],
   [Biome.TUNDRA]: [MobType.PENGUIN, MobType.RABBIT, MobType.WOLF],
   [Biome.SNOW_PEAK]: [MobType.PENGUIN],
   [Biome.DESERT]: [MobType.CAMEL, MobType.RABBIT],
-  [Biome.SAVANNA]: [MobType.CAMEL, MobType.BOAR, MobType.DEER],
-  [Biome.JUNGLE]: [MobType.BOAR, MobType.HEN],
-  [Biome.SWAMP]: [MobType.HEN, MobType.BOAR],
+  [Biome.SAVANNA]: [MobType.CAMEL, MobType.COW, MobType.DEER],
+  [Biome.JUNGLE]: [MobType.PIG, MobType.HEN, MobType.BEE],
+  [Biome.SWAMP]: [MobType.HEN, MobType.PIG],
   [Biome.MOUNTAIN]: [MobType.WOOLY, MobType.WOLF],
   [Biome.BEACH]: [MobType.HEN, MobType.PENGUIN],
 };
+
+/** Dangerous animals that live in each biome (any time of day). */
+const WILD_BY_BIOME: Partial<Record<Biome, MobType[]>> = {
+  [Biome.FOREST]: [MobType.BEAR, MobType.SPIDER], [Biome.TAIGA]: [MobType.BEAR, MobType.WOLF], [Biome.BIRCH]: [MobType.BEAR],
+  [Biome.JUNGLE]: [MobType.SPIDER, MobType.CROC], [Biome.SWAMP]: [MobType.CROC], [Biome.BEACH]: [MobType.CROC],
+  [Biome.DESERT]: [MobType.SCORPION], [Biome.SAVANNA]: [MobType.SCORPION], [Biome.MOUNTAIN]: [MobType.BEAR],
+};
+const GROUP = new Set([MobType.HEN, MobType.WOOLY, MobType.PENGUIN, MobType.COW, MobType.PIG, MobType.BEE]);
 
 export interface Mob {
   type: MobType; obj: THREE.Group; legs: THREE.Object3D[]; body: THREE.Object3D | null; pos: THREE.Vector3; vel: THREE.Vector3; fwd: THREE.Vector3;
@@ -139,6 +156,64 @@ function build(type: MobType) {
       }
       break;
     }
+    case MobType.COW: {
+      const w = lam(0xf4f2ee), k = lam(0x2a2422), pink = lam(0xe8a8a0), horn = lam(0xe8e0c8);
+      body = at(box(0.8, 0.75, 1.45, w), 0, 1.05, 0);
+      at(box(0.02, 0.42, 0.5, k), 0.41, 1.1, 0.2); at(box(0.02, 0.42, 0.45, k), -0.41, 0.95, -0.35); at(box(0.45, 0.02, 0.4, k), 0.1, 1.43, -0.3); // black patches
+      at(box(0.5, 0.48, 0.48, w), 0, 1.25, 0.9); at(box(0.42, 0.22, 0.14, pink), 0, 1.1, 1.18); eyes(1.36, 1.15, 0.15);
+      for (const x of [-0.27, 0.27]) at(box(0.12, 0.06, 0.06, horn), x, 1.52, 0.86);
+      at(box(0.3, 0.12, 0.3, pink), 0, 0.64, -0.25);
+      quad(0.28, 0.5, 0.68, 0.18, w); break;
+    }
+    case MobType.PIG: {
+      const p = lam(0xf0a8a8), d = lam(0xd87f86);
+      body = at(box(0.62, 0.55, 1.0, p), 0, 0.6, 0);
+      at(box(0.48, 0.44, 0.42, p), 0, 0.72, 0.66); at(box(0.24, 0.18, 0.1, d), 0, 0.66, 0.9); eyes(0.82, 0.88, 0.13);
+      for (const x of [-0.17, 0.17]) at(box(0.12, 0.1, 0.06, d), x, 0.98, 0.6);
+      at(box(0.06, 0.06, 0.14, d), 0, 0.7, -0.56).rotation.x = -0.6;
+      quad(0.2, 0.33, 0.33, 0.15, p); break;
+    }
+    case MobType.BEE: {
+      const y = lam(0xf2c12e), k = lam(0x231c16), wing = new THREE.MeshLambertMaterial({ color: 0xe8f4ff, transparent: true, opacity: 0.7 });
+      body = at(ball(0.16, y, 0.9, 0.9, 1.25), 0, 0, 0);
+      for (const z of [-0.06, 0.07]) at(box(0.3, 0.3, 0.05, k), 0, 0, z);
+      at(ball(0.1, k), 0, 0.02, 0.2); eyes(0.05, 0.28, 0.05, 0x000000);
+      at(box(0.03, 0.03, 0.08, k), 0, -0.02, -0.24);
+      for (const sd of [-1, 1]) { const p = new THREE.Group(); p.position.set(sd * 0.08, 0.13, 0.02); const w = box(0.22, 0.01, 0.12, wing); w.position.x = sd * 0.11; p.add(w); g.add(p); legs.push(p); }
+      break;
+    }
+    case MobType.BEAR: {
+      const f = lam(0x5a3d26), d = lam(0x3a281a), m = lam(0x9a7a5a);
+      body = at(box(1.0, 0.95, 1.6, f), 0, 1.05, 0); at(box(1.05, 0.5, 0.6, f), 0, 1.45, 0.35);
+      at(box(0.6, 0.55, 0.55, f), 0, 1.3, 1.0); at(box(0.3, 0.24, 0.24, m), 0, 1.18, 1.32); at(box(0.12, 0.08, 0.05, d), 0, 1.26, 1.45);
+      for (const x of [-0.22, 0.22]) at(box(0.14, 0.14, 0.08, f), x, 1.63, 0.9); eyes(1.42, 1.28, 0.14);
+      quad(0.32, 0.55, 0.62, 0.26, d); break;
+    }
+    case MobType.SCORPION: {
+      const c = lam(0x2b1d12), a = lam(0x4a3220), st = lam(0xb8862a);
+      body = at(ball(0.3, c, 1, 0.55, 1.5), 0, 0.3, 0);
+      // tail curling over the back, with the stinger
+      let y = 0.36, z = -0.42;
+      for (let n = 0; n < 4; n++) { at(ball(0.09 - n * 0.008, a), 0, y, z); y += 0.14; z -= n < 2 ? 0.07 : -0.08; }
+      at(box(0.05, 0.12, 0.05, st), 0, y - 0.03, z + 0.05).rotation.x = 0.8;
+      for (const sd of [-1, 1]) { at(box(0.06, 0.06, 0.3, a), sd * 0.2, 0.3, 0.45).rotation.y = -sd * 0.4; at(box(0.16, 0.08, 0.12, c), sd * 0.3, 0.3, 0.62); }
+      eyes(0.42, 0.42, 0.06, 0xff3020);
+      for (let i = 0; i < 3; i++) for (const sd of [-1, 1]) {
+        const p = new THREE.Group(); p.position.set(sd * 0.15, 0.3, 0.2 - i * 0.2);
+        const l = box(0.45, 0.04, 0.04, a); l.position.x = sd * 0.22; l.rotation.z = sd * -0.6; p.add(l); g.add(p); legs.push(p);
+      }
+      break;
+    }
+    case MobType.CROC: {
+      const gr = lam(0x3d5a2c), dk = lam(0x2a3f1e), tooth = lam(0xf2f0e0), belly = lam(0x8a9a5a);
+      body = at(box(0.7, 0.38, 1.7, gr), 0, 0.35, 0); at(box(0.62, 0.06, 1.6, belly), 0, 0.17, 0);
+      at(box(0.5, 0.28, 0.85, gr), 0, 0.33, 1.25); at(box(0.46, 0.08, 0.8, dk), 0, 0.2, 1.27);
+      for (let z = 0.95; z < 1.6; z += 0.16) for (const sd of [-1, 1]) at(box(0.03, 0.06, 0.03, tooth), sd * 0.22, 0.23, z);
+      for (const x of [-0.14, 0.14]) at(box(0.1, 0.08, 0.1, dk), x, 0.5, 0.95); eyes(0.53, 1.0, 0.14, 0xe8d040);
+      at(box(0.4, 0.26, 1.2, gr), 0, 0.3, -1.4).rotation.x = 0.06; at(box(0.22, 0.18, 0.7, gr), 0, 0.28, -2.3);
+      for (let z = -0.7; z < 0.8; z += 0.3) at(box(0.4, 0.05, 0.1, dk), 0, 0.56, z);
+      quad(0.38, 0.55, 0.2, 0.15, dk); break;
+    }
     case MobType.SLIME: {
       const m = new THREE.MeshLambertMaterial({ color: 0x5ac84a, transparent: true, opacity: 0.8 });
       body = at(new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.8), m), 0, 0.4, 0);
@@ -153,6 +228,8 @@ const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), nrm = [0, 0, 0], m4
 export class Mobs {
   list: Mob[] = [];
   group = new THREE.Group();
+  /** Peaceful mode: no monsters or dangerous animals, and nothing attacks you. */
+  peaceful = false;
   constructor(private world: World) {}
 
   name(m: Mob) { return MOBS[m.type].name; }
@@ -217,10 +294,13 @@ export class Mobs {
     const passive = this.list.filter(m => MOBS[m.type].kind !== 'hostile' && m.type !== MobType.FISH).length;
     const fish = this.list.filter(m => m.type === MobType.FISH).length;
     const hostile = this.list.filter(m => MOBS[m.type].kind === 'hostile').length;
+    if (this.peaceful) { hostileOn = false; for (const m of [...this.list]) if (MOBS[m.type].kind === 'hostile' && m.dead <= 0) this.remove(m); }
+    const up0 = tmp.copy(player).normalize().clone();
+    const wild = this.list.filter(m => MOBS[m.type].wild).length;
     if (spawnOk && Math.random() < dt * 0.8) {
       if (passive < 9 && !playerUnderground) {
         const s = this.findSpot(player, 24, 60);
-        if (s && !this.noSpawn(s.pos)) { const opts = BY_BIOME[s.biome]; if (opts) { const t = opts[Math.floor(Math.random() * opts.length)]; const n = t === MobType.HEN || t === MobType.WOOLY || t === MobType.PENGUIN ? 2 : 1; for (let k = 0; k < n; k++) this.spawn(t, s.pos.clone().addScaledVector(new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5), 2)); } }
+        if (s && !this.noSpawn(s.pos)) { const opts = BY_BIOME[s.biome]; if (opts) { const t = opts[Math.floor(Math.random() * opts.length)]; const n = GROUP.has(t) ? 2 + (Math.random() < 0.4 ? 1 : 0) : 1; for (let k = 0; k < n; k++) this.spawn(t, s.pos.clone().addScaledVector(new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5), 2).addScaledVector(up0, MOBS[t].fly ? 1.5 : 0)); } }
       }
       if (fish < 6) { const s = this.findSpot(player, 10, 45, true); if (s) this.spawn(MobType.FISH, s.pos); }
       if (hostileOn && hostile < 6) {
@@ -229,6 +309,12 @@ export class Mobs {
           if (s && !this.noSpawn(s.pos)) this.spawn(s.biome === Biome.SWAMP ? MobType.SLIME : Math.random() < 0.65 ? MobType.SHADE : MobType.SPIDER, s.pos);
         }
         if (playerUnderground) { const c = this.findCaveSpot(player); if (c) this.spawn([MobType.SPIDER, MobType.SLIME, MobType.SHADE][Math.floor(Math.random() * 3)], c); }
+        // dangerous animals, day and night, in their biomes
+        if (wild < 2 && !playerUnderground && Math.random() < 0.35) {
+          const s = this.findSpot(player, 30, 55);
+          const opts = s && !this.noSpawn(s.pos) ? WILD_BY_BIOME[s.biome] : undefined;
+          if (s && opts) this.spawn(opts[Math.floor(Math.random() * opts.length)], s.pos);
+        }
       }
     }
     for (const m of [...this.list]) {
@@ -242,7 +328,8 @@ export class Mobs {
       const r = m.pos.length();
       const underground = SEA_R + this.world.terrain.height(up.x, up.y, up.z) - r > 4;
       let speed = 0;
-      const chase = (def.kind === 'hostile' || m.angry > 0) && survival && dist < 26;
+      if (this.peaceful) m.angry = 0;
+      const chase = (def.kind === 'hostile' || m.angry > 0) && survival && !this.peaceful && dist < (def.wild && m.angry <= 0 ? 16 : 26);
       if (def.burns && dayAtPlayer > 0.45 && !underground) { m.hp -= dt * 6; m.hurt = 0.2; if (m.hp <= 0) { m.dead = 0.6; continue; } }
       if (chase) {
         tmp2.copy(player).sub(m.pos); tmp2.addScaledVector(up, -tmp2.dot(up)).normalize();
@@ -259,6 +346,7 @@ export class Mobs {
         this.wanderTurn(m, dt, up);
       }
       if (def.swim) { this.swim(m, dt, up, speed); continue; }
+      if (def.fly) { this.fly(m, dt, up, speed, chase ? player : null); continue; }
       // physics: tangential velocity toward heading, gravity, sphere collision
       const vr = m.vel.dot(up);
       const vt = tmp2.copy(m.vel).addScaledVector(up, -vr);
@@ -299,13 +387,29 @@ export class Mobs {
     m.legs[0].rotation.y = Math.sin(m.t * 12) * 0.5;
   }
 
+  /** Bees: hover a little above the ground (or dive at you when angry), wings buzzing. */
+  private fly(m: Mob, dt: number, up: THREE.Vector3, speed: number, target: THREE.Vector3 | null) {
+    const top = m.pos.clone().addScaledVector(up, 3);
+    const d = this.world.raycast(top.x, top.y, top.z, -up.x, -up.y, -up.z, 12);
+    const ground = d >= 0 ? m.pos.length() + 3 - d : SEA_R + Math.max(0, this.world.terrain.surface(up.x, up.y, up.z).h);
+    const wantR = target ? Math.max(ground + 0.4, target.length() + 1.2) : ground + 1.2 + Math.sin(m.t * 1.7) * 0.35;
+    const want = m.fwd.clone().multiplyScalar(Math.max(speed, 0.6)).addScaledVector(up, (wantR - m.pos.length()) * 2.5);
+    m.vel.lerp(want, 1 - Math.exp(-dt * 3));
+    m.pos.addScaledVector(m.vel, dt);
+    if (m.pos.length() < ground + 0.25) m.pos.setLength(ground + 0.25);
+    if (!target && Math.random() < dt * 0.5) this.wanderTurn(m, 0.5, up);
+    this.pose(m, up, dt, m.vel.length());
+    m.legs.forEach((l, i) => { l.rotation.z = Math.sin(m.t * 45) * 0.6 * (i ? 1 : -1); });
+  }
+
   private pose(m: Mob, up: THREE.Vector3, dt: number, hs: number) {
     const right = new THREE.Vector3().crossVectors(m.fwd, up).normalize();
     m4.makeBasis(right.negate(), up, m.fwd);
     m.obj.quaternion.setFromRotationMatrix(m4);
     m.obj.position.copy(m.pos);
     const sw = Math.sin(m.t * (MOBS[m.type].hop ? 14 : 9)) * Math.min(1, hs / 2) * 0.7;
-    if (m.type === MobType.SPIDER) m.legs.forEach((l, i) => { l.rotation.y = Math.sin(m.t * 14 + i) * 0.3 * Math.min(1, hs); });
+    if (m.type === MobType.BEE) { /* wings animated in fly() */ }
+    else if (m.type === MobType.SPIDER || m.type === MobType.SCORPION) m.legs.forEach((l, i) => { l.rotation.y = Math.sin(m.t * 14 + i) * 0.3 * Math.min(1, hs); });
     else if (m.type !== MobType.FISH) m.legs.forEach((l, i) => { l.rotation.x = (i % 2 ? sw : -sw); });
     if (m.type === MobType.SLIME && m.body) { const sq = m.grounded ? 0.85 : 1.15; m.body.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq)); }
     const h = m.hurt > 0 ? 0.6 : 0;
@@ -338,7 +442,9 @@ export class Mobs {
   hit(m: Mob, dmg: number, from: THREE.Vector3): [number, number][] | null {
     const def = MOBS[m.type];
     m.hp -= dmg; m.hurt = 0.3;
-    if (def.kind === 'passive') m.flee = 5; else m.angry = 30;
+    if (def.kind === 'passive' || this.peaceful) m.flee = 5; else m.angry = 30;
+    // bees defend each other
+    if (m.type === MobType.BEE && !this.peaceful) for (const o of this.list) if (o.type === MobType.BEE && o.pos.distanceTo(m.pos) < 10) o.angry = 20;
     const push = m.pos.clone().sub(from).normalize().multiplyScalar(5);
     m.vel.add(push).addScaledVector(m.pos.clone().normalize(), 4);
     if (m.hp <= 0) {
