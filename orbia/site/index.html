@@ -73,6 +73,29 @@ kbd{display:inline-block;font:700 14px Nunito,sans-serif;background:#1a2232;bord
 .apk p{margin:10px 0 0;max-width:36em;color:#e4efff}
 .apk .ghost{border-color:#fff;color:#fff}
 .apk .ghost:hover{background:#2468b8}
+.dl{min-height:min(100svh,940px);display:flex;align-items:center;background:radial-gradient(ellipse at 50% 0%,#14233d 0%,var(--bg) 62%)}
+.dl .wrap{width:100%}
+.dl .sec{text-align:center}
+.dl .sec .lead{margin-inline:auto}
+.opts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(16px,3vw,32px);margin-top:clamp(24px,4vw,44px);text-align:left}
+.opt{position:relative;display:flex;flex-direction:column;background:var(--card);border:2px solid var(--line);border-radius:22px;padding:clamp(22px,3vw,34px)}
+.opt.rec{border-color:var(--land)}
+.opt.first{order:-1}
+.opt .tag{position:absolute;top:-14px;left:24px;background:var(--land);color:#0b1a08;font:700 14px Fredoka,sans-serif;padding:4px 12px;border-radius:99px;display:none}
+.opt.rec .tag{display:block}
+.opt .ic{width:64px;height:64px;margin-bottom:14px}
+.opt h3{font-size:clamp(26px,3vw,34px);margin-bottom:8px}
+.opt p{color:var(--soft);margin:0 0 18px}
+.opt ol{margin:0 0 22px;padding:0;list-style:none;counter-reset:s;color:var(--soft);font-size:16px}
+.opt li{counter-increment:s;display:flex;gap:12px;align-items:baseline;margin:10px 0}
+.opt li::before{content:counter(s);flex:none;display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:#1a2232;border:1px solid #33405a;color:var(--ink);font:700 14px Fredoka,sans-serif}
+.opt .btn{margin-top:auto;width:100%}
+.opt .small{font-size:14px;color:var(--soft);margin-top:12px;text-align:center}
+.apkbtn{background:var(--sea);color:#fff;box-shadow:0 5px 0 #1d5aa3;min-height:64px;font-size:24px;border-radius:18px}
+.apkbtn:hover{background:#3d8ee6}
+.apkbtn svg{width:24px;height:24px}
+.ios{display:none;margin-top:18px;padding:14px 16px;border-radius:14px;background:#1a2232;color:var(--soft);font-size:15px}
+@media(max-width:860px){.opts{grid-template-columns:minmax(0,1fr)}}
 .end{text-align:center}
 .end h2{font-size:clamp(36px,5vw,60px);margin-bottom:24px}
 footer{border-top:1px solid var(--line);color:var(--soft);font-size:14px;padding:22px max(5vw,16px);display:flex;flex-wrap:wrap;gap:8px 24px;justify-content:space-between}
@@ -87,7 +110,7 @@ footer{border-top:1px solid var(--line);color:var(--soft);font-size:14px;padding
   <span class="sp"></span>
   <a class="l" href="#mundo">El juego</a>
   <a class="l" href="#controles">Controles</a>
-  <a class="l" href="#android">Android</a>
+  <a class="l" href="#descargar">Descargar</a>
   <a class="btn play" href="juego.html">Jugar</a>
 </nav>
 
@@ -98,7 +121,7 @@ footer{border-top:1px solid var(--line);color:var(--soft);font-size:14px;padding
     <p>Un planeta redondo entero hecho de tierra, roca y agua. Explóralo, construye, sobrevive y vuela hasta la Luna.</p>
     <div class="cta">
       <a class="btn play big" href="juego.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>Jugar</a>
-      <a class="btn ghost" href="#android"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 20h16" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>App para Android</a>
+      <a class="btn ghost" href="#descargar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 20h16" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Descargar</a>
     </div>
     <div class="note">Gratis. Se juega en el navegador del móvil o del ordenador, sin instalar nada.</div>
   </div>
@@ -176,13 +199,40 @@ footer{border-top:1px solid var(--line);color:var(--soft);font-size:14px;padding
   </div>
 </section>
 
-<section class="band apk" id="android">
+<section class="band dl" id="descargar">
   <div class="wrap">
-    <div>
-      <h2>También para Android</h2>
-      <p>Descarga el APK e instálalo en tu móvil. Si Android lo pide, permite instalar apps de esta fuente.</p>
+    <div class="sec">
+      <h2>Descargar y jugar</h2>
+      <p class="lead">Elige cómo quieres jugar. Es gratis y tus mundos se guardan en tu dispositivo.</p>
     </div>
-    <a class="btn ghost" href="https://github.com/perperz988-ux/Akoi/releases/download/orbia-latest/Orbia.apk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 20h16" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Descargar APK</a>
+    <div class="opts">
+      <div class="opt" id="optWeb">
+        <span class="tag">Recomendado para ti</span>
+        <svg class="ic" viewBox="0 0 64 64" aria-hidden="true"><rect x="4" y="10" width="56" height="38" rx="6" fill="#1a2232" stroke="#33405a" stroke-width="2"/><circle cx="32" cy="29" r="13" fill="#2f7fd8"/><path d="M22 26c3-2 5 1 8-1s2-4 5-2 2 4 1 6-4 0-6 2-1 5-4 5-5-3-5-5 0-3 1-5z" fill="#7bd35b"/><path d="M24 56h16M32 48v8" stroke="#33405a" stroke-width="3" stroke-linecap="round"/></svg>
+        <h3>Jugar en el navegador</h3>
+        <p>Abre el juego al instante en el móvil, la tablet o el ordenador. No hay que instalar nada.</p>
+        <ol>
+          <li>Toca «Jugar ahora».</li>
+          <li>Crea tu planeta y elige Supervivencia o Creativo.</li>
+          <li>En el móvil, la pantalla completa se activa al tocar.</li>
+        </ol>
+        <a class="btn play big" href="juego.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>Jugar ahora</a>
+        <div class="ios" id="iosTip">En iPhone o iPad: abre el juego en Safari, toca Compartir y luego «Agregar a pantalla de inicio» para jugar como una app.</div>
+      </div>
+      <div class="opt" id="optApk">
+        <span class="tag">Recomendado para ti</span>
+        <svg class="ic" viewBox="0 0 64 64" aria-hidden="true"><rect x="16" y="4" width="32" height="56" rx="7" fill="#1a2232" stroke="#33405a" stroke-width="2"/><rect x="20" y="11" width="24" height="40" rx="2" fill="#2f7fd8"/><path d="M32 18v20m0 0l-7-7m7 7l7-7" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M24 44h16" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/></svg>
+        <h3>Descargar para Android</h3>
+        <p>La app a pantalla completa y en horizontal, también sin conexión.</p>
+        <ol>
+          <li>Toca «Descargar APK».</li>
+          <li><span>Abre el archivo <b>Orbia.apk</b> cuando termine.</span></li>
+          <li>Si Android lo pide, permite instalar apps de esta fuente y toca «Instalar».</li>
+        </ol>
+        <a class="btn apkbtn" href="https://github.com/perperz988-ux/Akoi/releases/download/orbia-latest/Orbia.apk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 20h16" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Descargar APK</a>
+        <div class="small">Para actualizar, descarga el APK de nuevo e instálalo encima.</div>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -300,6 +350,17 @@ footer{border-top:1px solid var(--line);color:var(--soft);font-size:14px;padding
     requestAnimationFrame(step);
   };
   if (!still) requestAnimationFrame(step);
+}
+</script>
+<script>
+// highlight the best option for this device
+{
+  const ua = navigator.userAgent;
+  const android = /Android/i.test(ua), ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/.test(ua));
+  document.getElementById(android ? 'optApk' : 'optWeb').classList.add('rec');
+  if (android) document.getElementById('optApk').classList.add('first');
+  if (ios) document.getElementById('iosTip').style.display = 'block';
+  if (!android && !ios) document.getElementById('optApk').querySelector('.small').textContent = 'Envía este enlace a tu móvil Android para instalarlo.';
 }
 </script>
 </body>
