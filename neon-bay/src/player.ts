@@ -109,6 +109,16 @@ export class Player extends Actor {
     }
   }
 
+  /** door or vehicle the F key would use (whichever is closer) */
+  interactTargets() {
+    if (G.interiors.inside) return { door: null, v: null };
+    let door = G.world.nearDoor(this.pos.x, this.pos.z);
+    if (door && Math.abs(this.pos.y - G.world.groundAt(door.x, door.z, this.pos.y + 1)) > 2) door = null;
+    let v = this.nearestVehicle();
+    if (door && v) { const dd = Math.hypot(door.x - this.pos.x, door.z - this.pos.z), dv = Math.hypot(v.pos.x - this.pos.x, v.pos.z - this.pos.z) - v.def.len * 0.35; if (dv < dd) door = null; else v = null; }
+    return { door, v };
+  }
+
   nearestVehicle(): Vehicle | null {
     let best: Vehicle | null = null, bd = Infinity;
     for (const v of G.vehicles) {
@@ -157,7 +167,7 @@ export class Player extends Actor {
     const def = WMAP[this.weapon];
     const firing = I.down('fire') && !this.swimming;
     this.aiming = (firing || I.down('aim')) && def.kind !== 'melee';
-    if (this.aiming || (firing && def.kind === 'melee')) this.heading += wrapAngle(cam.yaw - this.heading) * Math.min(1, dt * 20);
+    if (G.cam.fp || this.aiming || (firing && def.kind === 'melee')) this.heading += wrapAngle(cam.yaw - this.heading) * Math.min(1, dt * 20);
     else if (mag > 0.1) this.heading += wrapAngle(Math.atan2(wx, wz) - this.heading) * Math.min(1, dt * 12);
     if (I.hit('jump') && !C.jetpack) this.wantJump = true;
     if (this.jetpackOn) {
@@ -174,8 +184,11 @@ export class Player extends Actor {
     if (I.digit >= 1 && I.digit <= this.owned.length) { this.setWeapon(this.owned[I.digit - 1]); audio.beep(); }
     if (firing && this.fireCd <= 0) this.shoot(def);
     if (I.hit('enter')) {
-      const v = this.nearestVehicle();
-      if (v) this.carjack(v);
+      const IN = G.interiors; const spot = IN.nearSpot(this.pos.x, this.pos.z);
+      const { door, v } = this.interactTargets();
+      if (spot) spot.act();
+      else if (door) IN.enter(door);
+      else if (v) this.carjack(v);
     }
     // giant stomps
     if (C.giant && this.onGround && Math.hypot(this.vel.x, this.vel.z) > 2) {
@@ -205,11 +218,15 @@ export class Player extends Actor {
       G.toast('Sin munición: cambia de arma (⟳ / rueda / E)'); this.fireCd = 0.6; return;
     }
     this.fireCd = 1 / def.rate;
-    if (def.kind === 'melee') { G.combat.melee(this, def); return; }
+    if (def.kind === 'melee') { G.cam.melee(); G.combat.melee(this, def); return; }
     const s = this.dude.scale;
     const muzzle = new THREE.Vector3();
     if (fromVehicle) muzzle.copy(fromVehicle.pos).setY(fromVehicle.pos.y + fromVehicle.def.hei + 0.4);
-    else {
+    else if (G.cam.fp) {
+      // muzzle just in front-right-below the eye so tracers come from the viewmodel
+      const c = G.camera; const r = new THREE.Vector3(1, 0, 0).applyQuaternion(c.quaternion), u = new THREE.Vector3(0, 1, 0).applyQuaternion(c.quaternion), f = new THREE.Vector3(0, 0, -1).applyQuaternion(c.quaternion);
+      muzzle.copy(c.position).addScaledVector(r, 0.2).addScaledVector(u, -0.18).addScaledVector(f, 0.7);
+    } else {
       const f = Math.sin(this.heading), g = Math.cos(this.heading);
       muzzle.set(this.pos.x + f * 0.6 * s - g * 0.3 * s, this.pos.y + 1.4 * s, this.pos.z + g * 0.6 * s + f * 0.3 * s);
     }
@@ -217,7 +234,7 @@ export class Player extends Actor {
     if (def.kind === 'grenade') { this.dude.punch(); }
     G.combat.fire(this, def, muzzle, dir, fromVehicle);
     if (def.maxAmmo > 0 && !C.infAmmo) this.ammo[def.id]--;
-    if (def.kind === 'gun') G.cam.shake(def.id === 'shotgun' || def.id === 'sniper' ? 0.12 : 0.03);
+    if (def.kind === 'gun') { G.cam.shake(def.id === 'shotgun' || def.id === 'sniper' ? 0.12 : 0.03); G.cam.kick(def.id === 'shotgun' || def.id === 'sniper' || def.id === 'rocket' ? 0.12 : def.id === 'minigun' ? 0.015 : 0.04); }
   }
 
   private carjack(v: Vehicle) {

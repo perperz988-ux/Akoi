@@ -23,6 +23,13 @@ Florida de los 80. Todo es original y procedural: ciudad, personajes de bloques,
 * **Trabajos**: desmadre con minigun, carrera de checkpoints, saltos, aguantar 5 estrellas, reparto de helados.
 * 32 **flamencos** escondidos (azoteas, playa, aceras), saltos con premio, dinero que sueltan los peatones. Guardado automático.
 
+## Novedades: primera persona, interiores y gráficos
+- **Primera persona** por defecto (brazos y arma en pantalla, retroceso, vista desde el asiento del coche). **V** cambia entre 1ª persona, 3ª persona y 3ª lejana; también en ⚙️ Ajustes.
+- **Interiores**: todos los edificios tienen puerta. Acércate y pulsa **F** (🚗 en móvil) para entrar. Hay 13 tipos de interior: discoteca con pista animada, cafetería, oficinas (hackear el ordenador), apartamento y mansión (dormir = guardar), guarida de la banda (saquear armas), comisaría con celdas (chaleco), hospital (te cura), centro comercial, armería, tienda de ropa, tienda y hotel. Cada interior se genera al entrar y es una habitación aparte de la calle.
+- **Nubes volumétricas** con iluminación del sol, que se mueven con el tiempo. Su cantidad se ajusta en Ajustes y aumenta cuando llueve.
+- **Sombras** en tiempo real también en móvil (desactivables).
+- **Pasto 3D** con miles de briznas que se mecen con el viento en parques, jardines y la isla.
+
 ## Códigos de trucos
 | Código | Truco | Código | Truco |
 |---|---|---|---|
@@ -43,5 +50,5 @@ Florida de los 80. Todo es original y procedural: ciudad, personajes de bloques,
 
 ## Controles
 Teclado: WASD mover · ratón mirar · clic disparar · Espacio saltar / freno de mano / subir · Shift correr / nitro ·
-F subir/bajar del vehículo · G ragdoll · Q/E o rueda cambiar arma · C bajar (heli/jetpack) · V cámara · H claxon · M mapa · P teléfono.
+F subir/bajar del vehículo, entrar/salir de edificios e interactuar · G ragdoll · Q/E o rueda cambiar arma · C bajar (heli/jetpack) · V cámara (1ª/3ª persona) · H claxon · M mapa · P teléfono.
 Móvil: joystick a la izquierda, desliza a la derecha para mirar, botones a la derecha.

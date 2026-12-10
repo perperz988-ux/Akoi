@@ -137,6 +137,7 @@ export class Traffic {
 
   update(dt: number) {
     this.timer -= dt;
+    if (G.world.interior) return;
     const pp = G.player.vehicle ? G.player.vehicle.pos : G.player.pos;
     // despawn far vehicles
     for (const v of [...G.vehicles]) {

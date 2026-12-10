@@ -12,6 +12,8 @@ import { Phone } from './phone';
 import { CameraRig } from './camera';
 import { Pickups } from './pickups';
 import { Jobs } from './jobs';
+import { Grass } from './grass';
+import { Interiors } from './interiors';
 import { resolveContacts, Vehicle, VDEFS } from './vehicle';
 import { audio } from './audio';
 import { rand, pick } from './util';
@@ -25,16 +27,19 @@ export function startGame() {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.25 : 1.75));
   renderer.setSize(innerWidth, innerHeight);
-  renderer.shadowMap.enabled = !mobile; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene(); scene.fog = new THREE.Fog(0xffa0c0, 150, 650);
   const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 2200);
   Object.assign(G, {
     scene, camera, renderer, actors: [], vehicles: [], wanted: 0, wantedSeen: 99, wantedLose: 0, time: 0, timeScale: 1, timeSpeed: 1 / 30, paused: true,
-    gravity: 20, density: { peds: 1, traffic: 1 }, stats: { kills: 0, copsKilled: 0, carsBlown: 0, stunts: 0, bestAir: 0, cheats: 0 }, shadows: !mobile,
+    gravity: 20, density: { peds: 1, traffic: 1 }, stats: { kills: 0, copsKilled: 0, carsBlown: 0, stunts: 0, bestAir: 0, cheats: 0 }, shadows: true,
   });
   G.cheats = { ...CHEAT_DEFAULTS };
   (window as any).G = G;
-  G.world = new World(scene, !mobile);
+  G.world = new World(scene, true, mobile);
+  scene.add(camera); // first-person viewmodel hangs off the camera
+  const grass = new Grass(scene, mobile);
+  G.interiors = new Interiors();
   G.input = new Input(canvas, ui);
   G.cam = new CameraRig(camera);
   G.fx = new Fx(scene); G.fx.setScale(innerHeight);
@@ -80,7 +85,7 @@ export function startGame() {
     if (!G.paused) {
       dt *= G.timeScale;
       G.time += dt;
-      if (I.hit('camera')) G.cam.far = !G.cam.far;
+      if (I.hit('camera')) G.cam.cycle();
       if (I.hit('map')) { G.phone.toggle(); G.phone.go('map'); }
       G.player.update(dt);
       G.peds.update(dt);
@@ -90,6 +95,7 @@ export function startGame() {
       G.traffic.update(dt);
       G.pickups.update(dt);
       G.jobs.update(dt);
+      G.interiors.update(dt);
       cheatsTick(dt);
       // rain
       if (G.world.rain > 0) {
@@ -104,6 +110,7 @@ export function startGame() {
       G.input.setMode(G.player.vehicle ? (G.player.vehicle.flies || (G.cheats.flyingCars && !G.player.vehicle.flies) ? 'air' : 'car') : G.cheats.jetpack ? 'foot' : 'foot');
     } else I.setMode('none');
     G.world.update(G.paused ? 0 : dt, G.player.vehicle ? G.player.vehicle.pos : G.player.pos, G.timeSpeed);
+    grass.update(G.paused ? 0 : dt, G.player.vehicle ? G.player.vehicle.pos : G.player.pos);
     G.cam.update(G.paused ? 0 : dt);
     G.fx.update(G.paused ? 0 : dt);
     G.hud.update(dt);

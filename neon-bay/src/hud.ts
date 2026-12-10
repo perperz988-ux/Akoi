@@ -65,13 +65,17 @@ export class Hud {
     // hints
     let hint = '';
     if (!P.vehicle && P.alive && !P.ragdolled) {
-      const v = P.nearestVehicle();
-      if (v) hint = `${G.input.isTouch ? '🚗' : 'F'} · subir a ${v.def.icon} ${v.def.name}${v.driver ? ' (¡robar!)' : ''}`;
+      const k = G.input.isTouch ? '🚗' : 'F';
+      const spot = G.interiors.nearSpot(P.pos.x, P.pos.z);
+      const { door, v } = P.interactTargets();
+      if (spot) hint = `${k} · ${spot.label}`;
+      else if (door) hint = `${k} · entrar a ${door.name}`;
+      else if (v) hint = `${G.input.isTouch ? '🚗' : 'F'} · subir a ${v.def.icon} ${v.def.name}${v.driver ? ' (¡robar!)' : ''}`;
     }
     if (P.ragdolled && P.alive) hint = G.input.isTouch ? '🤸 para levantarte' : 'G para levantarte';
     this.set('hint', hint); this.el.hint.style.display = hint ? '' : 'none';
     const gun = !P.vehicle && w.kind !== 'melee';
-    this.el.cross.style.display = (gun && (P.aiming || G.input.isTouch)) || (P.vehicle && (P.vehicle.def.kind === 'tank' || P.vehicle.def.kind === 'heli')) ? '' : 'none';
+    this.el.cross.style.display = (G.cam.fp && !P.vehicle) || (gun && (P.aiming || G.input.isTouch)) || (P.vehicle && (P.vehicle.def.kind === 'tank' || P.vehicle.def.kind === 'heli')) ? '' : 'none';
     if (P.vehicle) {
       this.el.speedo.style.display = '';
       this.set('spd', String(Math.round(Math.abs(P.vehicle.fwdSpeed) * 3.6 * (P.vehicle.flies ? 1 : 1))));

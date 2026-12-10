@@ -17,6 +17,8 @@ export const blockCenter = (b: number) => -HALF + CELL * b + CELL / 2;
 
 export interface Box { x0: number; x1: number; z0: number; z1: number; y0: number; y1: number; kind?: string }
 export interface Ramp { x: number; z: number; ang: number; len: number; w: number; h: number }
+export type IKind = 'lobby' | 'club' | 'diner' | 'office' | 'apartment' | 'gang' | 'police' | 'hospital' | 'mall' | 'mansion' | 'gunshop' | 'clothes' | 'shop';
+export interface Door { x: number; z: number; nx: number; nz: number; kind: IKind; name: string; w: number; d: number; seed: number }
 export type Zone = 'deco' | 'downtown' | 'resid' | 'mid' | 'park' | 'stunt' | 'police' | 'hospital' | 'gang' | 'parking' | 'mall';
 
 const NEON = [0xff2bd6, 0x00f0ff, 0xffe600, 0x9d4dff, 0x39ff88, 0xff6a00];
@@ -45,14 +47,19 @@ export class World {
   rain = 0; fog = 0;
   private rng = mulberry32(1986);
   private chunks = new Map<string, Builder>();
+  doors: Door[] = []; private doorHash = new Map<number, Door[]>();
+  noGrass: { x0: number; x1: number; z0: number; z1: number }[] = [];
+  grassMat!: THREE.MeshLambertMaterial; sandTex!: THREE.Texture; grassTex!: THREE.Texture; walkTex!: THREE.Texture;
+  cloudCover = 0.45; interior = false; grassOn = true;
 
-  constructor(scene: THREE.Scene, shadows: boolean) {
+  constructor(scene: THREE.Scene, shadows: boolean, mobile = false) {
     this.scene = scene;
     this.sun.castShadow = shadows;
-    if (shadows) {
-      this.sun.shadow.mapSize.set(1024, 1024);
-      const c = this.sun.shadow.camera; c.left = -60; c.right = 60; c.top = 60; c.bottom = -60; c.near = 1; c.far = 400;
-      this.sun.shadow.bias = -0.0008; this.sun.shadow.normalBias = 0.05;
+    {
+      const ms = mobile ? 1024 : 2048, r = mobile ? 55 : 80;
+      this.sun.shadow.mapSize.set(ms, ms);
+      const c = this.sun.shadow.camera; c.left = -r; c.right = r; c.top = r; c.bottom = -r; c.near = 1; c.far = 400;
+      this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.06; this.sun.shadow.radius = 3;
     }
     scene.add(this.sun, this.sun.target, this.hemi);
     this.makeMaterials();
@@ -105,9 +112,18 @@ export class World {
     this.bldMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: winMap, emissiveMap: winEmit, emissive: 0xffffff, emissiveIntensity: 0 });
     this.plainMat = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.neonMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+    const noiseTex = (base: string, cols: string[], n: number, sz: number, extra?: (c: CanvasRenderingContext2D) => void) => canvasTex(256, 256, (c) => {
+      c.fillStyle = base; c.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < n; i++) { c.fillStyle = cols[Math.floor(r() * cols.length)]; const w = 1 + r() * sz; c.globalAlpha = 0.25 + r() * 0.5; c.fillRect(r() * 256, r() * 256, w, w * (0.6 + r())); }
+      c.globalAlpha = 1; extra?.(c);
+    }, true);
+    this.grassTex = noiseTex('#4f9a3a', ['#3d8a2e', '#5fae44', '#6cbb4a', '#2f6e24', '#78c255', '#8a9a3a'], 9000, 3);
+    this.sandTex = noiseTex('#ecd59a', ['#f6e2ae', '#d9bf80', '#fff0c8', '#c8aa70', '#e8cf90'], 12000, 1.6);
+    this.walkTex = noiseTex('#d9cbb8', ['#cbbca8', '#e4d8c6', '#bfb09c'], 4000, 2, (c) => { c.strokeStyle = 'rgba(90,70,60,0.35)'; c.lineWidth = 2; for (let i = 0; i <= 256; i += 64) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i, 256); c.moveTo(0, i); c.lineTo(256, i); c.stroke(); } });
+    this.grassMat = new THREE.MeshLambertMaterial({ map: this.grassTex, vertexColors: true });
   }
 
-  private chunk(x: number, z: number, mat: 'bld' | 'plain' | 'neon' | 'road') {
+  private chunk(x: number, z: number, mat: 'bld' | 'plain' | 'neon' | 'road' | 'grass') {
     const key = `${Math.floor(x / 128)},${Math.floor(z / 128)},${mat}`;
     let b = this.chunks.get(key);
     if (!b) { b = new Builder(); this.chunks.set(key, b); }
@@ -118,8 +134,9 @@ export class World {
     for (const [key, b] of this.chunks) {
       if (b.empty) continue;
       const mat = key.split(',')[2];
-      const m = new THREE.Mesh(b.build(), mat === 'bld' ? this.bldMat : mat === 'neon' ? this.neonMat : mat === 'road' ? this.roadMat : this.plainMat);
+      const m = new THREE.Mesh(b.build(), mat === 'bld' ? this.bldMat : mat === 'neon' ? this.neonMat : mat === 'road' ? this.roadMat : mat === 'grass' ? this.grassMat : this.plainMat);
       m.castShadow = mat === 'bld' || mat === 'plain'; m.receiveShadow = mat !== 'neon';
+      if (mat === 'plain') m.castShadow = true;
       m.matrixAutoUpdate = false; m.updateMatrix();
       this.scene.add(m);
     }
@@ -134,6 +151,45 @@ export class World {
         const k = (cx + 100) * 1000 + (cz + 100);
         let l = this.hash.get(k); if (!l) this.hash.set(k, (l = [])); l.push(b);
       }
+  }
+  removeBox(b: Box) {
+    const i = this.boxes.indexOf(b); if (i >= 0) this.boxes.splice(i, 1);
+    for (let cx = Math.floor(b.x0 / 32); cx <= Math.floor(b.x1 / 32); cx++)
+      for (let cz = Math.floor(b.z0 / 32); cz <= Math.floor(b.z1 / 32); cz++) {
+        const l = this.hash.get((cx + 100) * 1000 + (cz + 100)); if (l) { const j = l.indexOf(b); if (j >= 0) l.splice(j, 1); }
+      }
+  }
+  nearDoor(x: number, z: number, r = 2.2): Door | null {
+    const l = this.doorHash.get((Math.floor(x / 32) + 100) * 1000 + Math.floor(z / 32) + 100) ?? [];
+    let best: Door | null = null, bd = r * r;
+    for (const d of [...l, ...(this.doorHash.get((Math.floor((x + 16) / 32) + 100) * 1000 + Math.floor((z + 16) / 32) + 100) ?? [])]) {
+      const dd = (d.x - x) ** 2 + (d.z - z) ** 2; if (dd < bd) { bd = dd; best = d; }
+    }
+    return best;
+  }
+  private addDoor(d: Door) {
+    this.doors.push(d);
+    for (const k of [(Math.floor(d.x / 32) + 100) * 1000 + Math.floor(d.z / 32) + 100, (Math.floor((d.x - 16) / 32) + 100) * 1000 + Math.floor((d.z - 16) / 32) + 100]) {
+      let l = this.doorHash.get(k); if (!l) this.doorHash.set(k, (l = [])); if (!l.includes(d)) l.push(d);
+    }
+  }
+  /** Is (x,z) a lawn where grass blades should grow? */
+  isGrass(x: number, z: number) {
+    const I = ISLAND;
+    let ok = false;
+    if (x > I.x0 + 8 && x < I.x1 - 8 && z > I.z0 + 8 && z < I.z1 - 8) ok = true;
+    else {
+      const zn = this.zoneAt(x, z); if (zn !== 'park' && zn !== 'resid') return false;
+      const bx = Math.floor((x + HALF) / CELL), bz = Math.floor((z + HALF) / CELL);
+      const cx = blockCenter(bx), cz = blockCenter(bz);
+      if (Math.abs(x - cx) > 21.8 || Math.abs(z - cz) > 21.8) return false;
+      if (zn === 'park' && (Math.abs(x - cx) < 2.2 || Math.abs(z - cz) < 2.2)) return false;
+      ok = true;
+    }
+    if (!ok) return false;
+    for (const b of this.boxesAt(x, z)) if (x >= b.x0 - 0.3 && x <= b.x1 + 0.3 && z >= b.z0 - 0.3 && z <= b.z1 + 0.3 && b.y1 > 0.3) return false;
+    for (const r of this.noGrass) if (x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) return false;
+    return true;
   }
   boxesAt(x: number, z: number): Box[] { return this.hash.get((Math.floor(x / 32) + 100) * 1000 + (Math.floor(z / 32) + 100)) ?? EMPTY; }
 
@@ -162,11 +218,12 @@ export class World {
   isWater(x: number, z: number) { return this.baseHeight(x, z) < WATER_Y - 0.3; }
   /** Highest walkable surface at (x,z) that is not above y + step. */
   groundAt(x: number, z: number, y: number, step = 0.7) {
-    let g = this.baseHeight(x, z);
+    const base = this.baseHeight(x, z);
+    let g = base <= y + step ? base : -1e9;
     for (const b of this.boxesAt(x, z)) {
       if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1 && b.y1 <= y + step && b.y1 > g) g = b.y1;
     }
-    return g;
+    return g === -1e9 ? base : g;
   }
   /** Push a vertical cylinder out of boxes. Returns true if pushed; out gets displacement. */
   collide(x: number, z: number, r: number, y: number, h: number, out: { x: number; z: number; nx: number; nz: number }) {
@@ -219,13 +276,17 @@ export class World {
   private makeSky() {
     this.skyU = {
       top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, hor: { value: new THREE.Color() },
-      sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, night: { value: 0 }, time: { value: 0 },
+      sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, night: { value: 0 }, time: { value: 0 }, cover: { value: 0.45 },
     };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.skyU, side: THREE.BackSide, depthWrite: false, fog: false,
       vertexShader: `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);} `,
       fragmentShader: `
-        uniform vec3 top, mid, hor, sunCol, sunDir; uniform float night, time; varying vec3 vP;
+        uniform vec3 top, mid, hor, sunCol, sunDir; uniform float night, time, cover; varying vec3 vP;
+        float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+        float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+          return mix(mix(h2(i),h2(i+vec2(1,0)),f.x), mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x), f.y); }
+        float fbm(vec2 p){ float a=0.5, s=0.0; for(int i=0;i<6;i++){ s+=a*vn(p); p=p*2.03+vec2(1.7,9.2); a*=0.5; } return s; }
         float hash(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,45.164)))*43758.5453); }
         void main(){
           vec3 d = normalize(vP); float h = d.y;
@@ -242,6 +303,21 @@ export class World {
           c += sunC * disc * 1.4 + sunCol * pow(max(sd,0.0), 40.0) * 0.35;
           // moon
           float md = dot(d, -sdn); c += vec3(0.9,0.9,1.0) * smoothstep(0.9993,0.9996,md) * night;
+          // clouds (2D cloud deck projected on the sky dome, self-shadowed toward the sun)
+          if (h > 0.0) {
+            vec2 cuv = d.xz / (h + 0.12) * 1.3 + vec2(time*0.012, time*0.005);
+            float n = fbm(cuv);
+            float n2 = fbm(cuv + normalize(sunDir.xz + 1e-4) * 0.12);
+            float dens = smoothstep(0.56 - cover*0.34, 0.74 - cover*0.26, n);
+            float lit = clamp(0.6 + (n - n2) * 5.0 - (n - 0.5) * 0.6, 0.0, 1.0);
+            vec3 day = mix(vec3(0.62,0.64,0.72), vec3(1.0), lit);
+            vec3 tint = mix(day, day * (sunCol*0.9 + 0.25), 0.55);
+            vec3 nightC = mix(vec3(0.08,0.06,0.16), vec3(0.32,0.3,0.45), lit);
+            vec3 cc = mix(tint, nightC, night);
+            cc = mix(cc, vec3(0.45,0.47,0.52) * (1.0 - night*0.8), cover > 0.85 ? 0.6 : 0.0);
+            cc += sunCol * pow(max(sd,0.0), 12.0) * 0.6 * (1.0 - dens*0.5);
+            c = mix(c, cc, dens * smoothstep(0.0, 0.12, h) * 0.97);
+          }
           // stars
           vec3 q = floor(d*260.0); float s = step(0.9975, hash(q)) * smoothstep(0.05, 0.4, h);
           c += vec3(s) * night * (0.6 + 0.4*sin(time*3.0 + hash(q)*20.0));
@@ -267,7 +343,7 @@ export class World {
     [24, 0x07031a, 0x1a0a3d, 0x3a1460, 0x8a9cff, 0.25, 0x5a4a9a, 0.75],
   ];
 
-  private ca = new THREE.Color(); private cb = new THREE.Color();
+  private ca = new THREE.Color(); private cb = new THREE.Color(); private cv = new THREE.Vector3();
   private mixKey(i: number, a: number, b: number, t: number, out: THREE.Color) {
     void i; return out.copy(this.ca.setHex(a)).lerp(this.cb.setHex(b), t);
   }
@@ -292,10 +368,13 @@ export class World {
     const lightDir = el > 0.02 ? dir : dir.clone().negate().setY(Math.max(0.4, -el));
     U.sunDir.value.copy(dir);
     this.sun.color.copy(U.sunCol.value); this.sun.intensity = sunI;
-    this.sun.position.copy(center).addScaledVector(lightDir.normalize(), 150);
-    this.sun.target.position.copy(center);
+    const sc = this.cv.set(Math.round(center.x / 2) * 2, center.y, Math.round(center.z / 2) * 2); // snap to cut shimmer
+    this.sun.position.copy(sc).addScaledVector(lightDir.normalize(), 150);
+    this.sun.target.position.copy(sc);
+    if (this.interior) { this.sun.intensity *= 0.15; this.hemi.intensity = Math.max(this.hemi.intensity, 1.25); this.hemi.color.lerp(this.cb.setHex(0xfff4e8), 0.7); this.hemi.groundColor.setHex(0xd8d0c8); }
     this.night = clamp(el < 0.1 ? (0.1 - el) * 4 : 0, 0, 1);
     U.night.value = this.night; U.time.value += dt;
+    U.cover.value = Math.min(1, this.cloudCover + this.rain * 0.6);
     this.bldMat.emissiveIntensity = this.night * 0.9 + this.rain * 0.1;
     const nb = 0.75 + this.night * 0.5; this.neonMat.color.setRGB(nb, nb, nb);
     for (const m of this.signMats) m.color.setRGB(nb, nb, nb);
@@ -320,7 +399,7 @@ export class World {
     }, true);
     this.roadMat = new THREE.MeshLambertMaterial({ map: rTex, vertexColors: true });
     // land slab (sidewalk colour)
-    const land = new THREE.Mesh(new THREE.BoxGeometry(LAND * 2, 1, LAND * 2), new THREE.MeshLambertMaterial({ color: 0xd9cbb8 }));
+    const land = new THREE.Mesh(new THREE.BoxGeometry(LAND * 2, 1, LAND * 2), new THREE.MeshLambertMaterial({ map: (() => { const t = this.walkTex.clone(); t.needsUpdate = true; t.repeat.set(LAND * 2 / 6, LAND * 2 / 6); return t; })() }));
     land.position.y = -0.5; land.receiveShadow = true; this.scene.add(land);
     // roads
     for (let i = 0; i <= N; i++) {
@@ -389,8 +468,9 @@ export class World {
   }
 
   // ---------- blocks ----------
-  private building(x: number, z: number, w: number, d: number, h: number, color: number, opts: { neon?: number; deco?: boolean; glass?: boolean; sign?: string; signFace?: number } = {}) {
+  private building(x: number, z: number, w: number, d: number, h: number, color: number, opts: { neon?: number; deco?: boolean; glass?: boolean; sign?: string; signFace?: number; kind?: IKind; door?: boolean } = {}) {
     const R = this.rng;
+    if (opts.door !== false && w > 6 && d > 6) this.makeDoor(x, z, w, d, h, opts);
     const b = this.chunk(x, z, 'bld');
     const uo = Math.floor(R() * 4) * 0.25;
     b.box(x, h / 2, z, w, h, d, color, 'wall', uo);
@@ -425,6 +505,37 @@ export class World {
       n.box(x, h - 0.2, z, w + 0.2, 0.2, d + 0.2, neon);
     }
     if (opts.sign) this.sign(x, z, w, d, h, opts.sign, neon, opts.signFace ?? 0);
+  }
+
+  private makeDoor(x: number, z: number, w: number, d: number, h: number, opts: { kind?: IKind; sign?: string; glass?: boolean; deco?: boolean }) {
+    const bx = clamp(Math.floor((x + HALF) / CELL), 0, N - 1), bz = clamp(Math.floor((z + HALF) / CELL), 0, N - 1);
+    const zone = x > LAND ? 'mansion' : this.zones[bx]?.[bz];
+    let dx = x - blockCenter(bx), dz = z - blockCenter(bz);
+    if (x > LAND) { dx = -1; dz = 0; }
+    let nx = 0, nz = 0;
+    if (Math.abs(dx) >= Math.abs(dz)) nx = dx >= 0 ? 1 : -1; else nz = dz >= 0 ? 1 : -1;
+    if (zone === 'deco') { nx = 1; nz = 0; }
+    const R = this.rng;
+    let kind: IKind = opts.kind ?? 'shop';
+    const sg = (opts.sign ?? '').toUpperCase();
+    if (!opts.kind) {
+      if (zone === 'police') kind = 'police'; else if (zone === 'hospital') kind = 'hospital'; else if (zone === 'mall') kind = 'mall';
+      else if (zone === 'gang') kind = 'gang'; else if (zone === 'resid') kind = 'apartment'; else if (zone === 'mansion') kind = 'mansion';
+      else if (/CLUB|DISCO/.test(sg)) kind = 'club'; else if (/DINER|CAFÉ|BAR/.test(sg)) kind = 'diner';
+      else if (zone === 'deco' || /HOTEL|MOTEL|INN|SUITES/.test(sg)) kind = 'lobby';
+      else if (opts.glass || zone === 'downtown') kind = R() < 0.75 ? 'office' : 'club';
+      else kind = (['apartment', 'shop', 'gunshop', 'clothes', 'diner', 'office', 'club', 'apartment'] as IKind[])[Math.floor(R() * 8)];
+    }
+    const names: Record<IKind, string> = { lobby: opts.sign || 'Hotel', club: opts.sign || 'Discoteca', diner: opts.sign || 'Cafetería', office: 'Oficinas', apartment: 'Apartamento', gang: 'Guarida Mango', police: 'Comisaría', hospital: 'Hospital', mall: 'Mall Retro', mansion: 'Mansión', gunshop: 'Armería Bang Bang', clothes: 'Tienda de ropa', shop: 'Tienda 24h' };
+    const fx = x + nx * (w / 2), fz = z + nz * (d / 2);
+    const p = this.chunk(fx, fz, 'plain'), n = this.chunk(fx, fz, 'neon');
+    const dw = kind === 'mansion' || kind === 'lobby' || kind === 'mall' ? 3 : 1.8;
+    const sx = nz !== 0 ? dw : 0.12, sz = nx !== 0 ? dw : 0.12;
+    p.box(fx + nx * 0.06, 1.35, fz + nz * 0.06, sx, 2.7, sz, 0x1a2230);
+    n.box(fx + nx * 0.1, 2.8, fz + nz * 0.1, nz !== 0 ? dw + 0.4 : 0.1, 0.12, nx !== 0 ? dw + 0.4 : 0.1, kind === 'club' ? 0xff2bd6 : kind === 'gang' ? 0xff3030 : 0x00f0ff);
+    p.box(fx + nx * 0.9, 3.1, fz + nz * 0.9, nz !== 0 ? dw + 1 : 1.8, 0.12, nx !== 0 ? dw + 1 : 1.8, 0xffffff);
+    p.box(fx + nx * 0.6, 0.13, fz + nz * 0.6, nz !== 0 ? dw + 0.6 : 1.2, 0.04, nx !== 0 ? dw + 0.6 : 1.2, kind === 'club' ? 0x9d4dff : 0xb03050);
+    this.addDoor({ x: fx + nx * 1.0, z: fz + nz * 1.0, nx, nz, kind, name: names[kind], w, d, seed: Math.floor(R() * 1e6) });
   }
 
   private sign(x: number, z: number, w: number, d: number, h: number, text: string, neon: number, face: number) {
@@ -475,7 +586,10 @@ export class World {
     const R = this.rng; const cx = blockCenter(bx), cz = blockCenter(bz); const z = this.zones[bx][bz];
     const A = 22; // buildable half extent
     const p = this.chunk(cx, cz, 'plain');
-    const lot = (col: number) => p.box(cx, 0.06, cz, A * 2, 0.12, A * 2, col);
+    const lot = (col: number) => {
+      if (col === 0x63c25a || col === 0x7ccf6a) { this.chunk(cx, cz, 'grass').quad(cx - A, cz - A, cx + A, cz + A, 0.1, 0xffffff, (cx - A) / 5, (cz - A) / 5, (cx + A) / 5, (cz + A) / 5); p.box(cx, 0.04, cz, A * 2, 0.08, A * 2, 0x6b5a40); }
+      else p.box(cx, 0.06, cz, A * 2, 0.12, A * 2, col);
+    };
     if (z === 'deco') {
       lot(0xe8dccb);
       const n = 2;
@@ -507,7 +621,7 @@ export class World {
         this.building(hx, hz, 13, 11, h, col, { neon: z === 'gang' ? 0xff2b2b : undefined });
         if (z === 'resid') {
           // pool + fence-ish hedge
-          const pp = this.chunk(hx, hz, 'neon'); pp.box(hx + 2, 0.14, hz + (j ? 7.5 : -7.5), 7, 0.05, 3.2, 0x38d6ff);
+          const pp = this.chunk(hx, hz, 'neon'); pp.box(hx + 2, 0.14, hz + (j ? 7.5 : -7.5), 7, 0.05, 3.2, 0x38d6ff); this.noGrass.push({ x0: hx - 2, x1: hx + 6, z0: hz + (j ? 7.5 : -7.5) - 2, z1: hz + (j ? 7.5 : -7.5) + 2 }); p.box(hx + 2, 0.12, hz + (j ? 7.5 : -7.5), 8, 0.06, 4.2, 0xf0f0f0);
           this.palm(hx - 8, hz + (j ? 8 : -8));
         } else {
           // graffiti-coloured walls & barrels
@@ -548,7 +662,7 @@ export class World {
     } else if (z === 'mall') {
       lot(0xe0d6e8);
       this.building(cx, cz, 40, 30, 10, 0xffc4e1, { neon: 0x00f0ff, sign: 'MALL RETRO', signFace: 0 });
-      this.building(cx, cz + 18, 24, 6, 6, 0xa8d8ff, {});
+      this.building(cx, cz + 18, 24, 6, 6, 0xa8d8ff, { door: false });
     } else {
       lot(0xd8ccbc);
       const split = R();
@@ -593,7 +707,7 @@ export class World {
   }
 
   private buildBeach() {
-    const sand = new THREE.Mesh(new THREE.BoxGeometry(BEACH_X1 - LAND, 1, LAND * 2), new THREE.MeshLambertMaterial({ color: 0xf5dfa0 }));
+    const sand = new THREE.Mesh(new THREE.BoxGeometry(BEACH_X1 - LAND, 1, LAND * 2), new THREE.MeshLambertMaterial({ map: (() => { const t = this.sandTex.clone(); t.needsUpdate = true; t.repeat.set((BEACH_X1 - LAND) / 5, LAND * 2 / 5); return t; })() }));
     sand.position.set((LAND + BEACH_X1) / 2, -0.5, 0); sand.receiveShadow = true; this.scene.add(sand);
     // shore slope visual
     const slope = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(25, 4), 0.3, LAND * 2), new THREE.MeshLambertMaterial({ color: 0xe8cf88 }));
@@ -639,7 +753,7 @@ export class World {
     const I = ISLAND;
     const ground = new THREE.Mesh(new THREE.BoxGeometry(I.x1 - I.x0, 4, I.z1 - I.z0), new THREE.MeshLambertMaterial({ color: 0xf5dfa0 }));
     ground.position.set((I.x0 + I.x1) / 2, -2, 0); ground.receiveShadow = true; this.scene.add(ground);
-    const grass = new THREE.Mesh(new THREE.BoxGeometry(I.x1 - I.x0 - 16, 0.2, I.z1 - I.z0 - 16), new THREE.MeshLambertMaterial({ color: 0x55c070 }));
+    const grass = new THREE.Mesh(new THREE.BoxGeometry(I.x1 - I.x0 - 16, 0.2, I.z1 - I.z0 - 16), new THREE.MeshLambertMaterial({ map: (() => { const t = this.grassTex.clone(); t.needsUpdate = true; t.repeat.set((I.x1 - I.x0) / 5, (I.z1 - I.z0) / 5); return t; })() }));
     grass.position.set((I.x0 + I.x1) / 2, 0.02, 0); grass.receiveShadow = true; this.scene.add(grass);
     // bridge
     const bridgeLen = BRIDGE.x1 - BRIDGE.x0;
@@ -655,7 +769,7 @@ export class World {
     // mansion
     const mx = 590, mz = -10;
     this.building(mx, mz, 34, 24, 10, 0xffffff, { neon: 0xff2bd6, deco: true });
-    this.building(mx + 6, mz, 18, 14, 16, 0xffd0e0, { neon: 0x00f0ff });
+    this.building(mx + 6, mz, 18, 14, 16, 0xffd0e0, { neon: 0x00f0ff, door: false });
     const p = this.chunk(mx, mz, 'plain'); const n = this.chunk(mx, mz, 'neon');
     n.box(mx - 28, 0.12, mz + 4, 12, 0.05, 6, 0x38d6ff); // pool
     for (let i = 0; i < 6; i++) p.box(mx - 18.5, 2, mz - 11 + i * 4.4, 1, 4, 1, 0xffffff); // columns

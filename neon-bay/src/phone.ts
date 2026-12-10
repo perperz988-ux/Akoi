@@ -129,9 +129,13 @@ export class Phone {
     } else if (app === 'settings') {
       s.innerHTML = back + `<div class="sect">Volumen</div><input type="range" min="0" max="1" step="0.05" value="${audio.volume}" data-vol>
         <div class="sect">Controles táctiles</div><div class="btns"><button data-touch="1" class="${G.input.isTouch ? 'on' : ''}">Mostrar</button><button data-touch="0" class="${!G.input.isTouch ? 'on' : ''}">Ocultar</button></div>
+        <div class="sect">Cámara (V)</div><div class="btns">${['1ª persona', '3ª persona', '3ª lejana'].map((n, i) => `<button data-cam="${i}" class="${G.cam.mode === i ? 'on' : ''}">${n}</button>`).join('')}</div>
+        <div class="sect">Sombras</div><div class="btns"><button data-sh="1" class="${G.world.sun.castShadow ? 'on' : ''}">Sí</button><button data-sh="0" class="${!G.world.sun.castShadow ? 'on' : ''}">No</button></div>
+        <div class="sect">Pasto 3D</div><div class="btns"><button data-gr="1" class="${G.world.grassOn ? 'on' : ''}">Sí</button><button data-gr="0" class="${!G.world.grassOn ? 'on' : ''}">No</button></div>
+        <div class="sect">Nubes</div><input type="range" min="0" max="1" step="0.05" value="${G.world.cloudCover}" data-cloud>
         <div class="sect">Calidad</div><div class="btns"><button data-q="0.7">Baja</button><button data-q="1">Media</button><button data-q="1.5">Alta</button></div>
         <div class="sect">Partida</div><div class="btns"><button data-save>💾 Guardar</button><button data-wipe>🗑️ Borrar partida</button></div>
-        <p class="note">Teclado: WASD mover · ratón mirar · clic disparar · Espacio saltar/freno · Shift correr/nitro · F subir/bajar · G ragdoll · Q/E armas · P teléfono · C bajar (heli/jetpack) · V cámara · H claxon</p>`;
+        <p class="note">Teclado: WASD mover · ratón mirar · clic disparar · Espacio saltar/freno · Shift correr/nitro · F subir/bajar · G ragdoll · F entrar a edificios · Q/E armas · P teléfono · C bajar (heli/jetpack) · V cámara · H claxon</p>`;
     }
     this.bind();
   }
@@ -162,8 +166,12 @@ export class Phone {
     on('[data-jobx]', () => { G.jobs.fail('Cancelado'); this.go('jobs'); });
     on('[data-touch]', (el) => { G.input.showTouch(el.dataset.touch === '1'); this.go('settings'); });
     on('[data-q]', (el) => { const q = +el.dataset.q!; G.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q)); G.toast('Calidad cambiada'); });
+    on('[data-cam]', (el) => { G.cam.mode = +el.dataset.cam!; this.go('settings'); });
+    on('[data-sh]', (el) => { G.world.sun.castShadow = el.dataset.sh === '1'; this.go('settings'); });
+    on('[data-gr]', (el) => { G.world.grassOn = el.dataset.gr === '1'; this.go('settings'); });
     on('[data-save]', () => { G.save(); G.toast('💾 Partida guardada'); });
     on('[data-wipe]', () => { if (confirm('¿Borrar la partida guardada?')) { localStorage.removeItem('neonbay-save'); location.reload(); } });
+    const cl = s.querySelector<HTMLInputElement>('[data-cloud]'); cl?.addEventListener('input', () => { G.world.cloudCover = +cl.value; });
     const vol = s.querySelector<HTMLInputElement>('[data-vol]'); vol?.addEventListener('input', () => audio.setVolume(+vol.value));
   }
 

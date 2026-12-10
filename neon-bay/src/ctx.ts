@@ -9,6 +9,7 @@ import type { Combat } from './combat';
 import type { Fx } from './fx';
 import type { Hud } from './hud';
 import type { Phone } from './phone';
+import type { Interiors } from './interiors';
 import type { CameraRig } from './camera';
 import type { Pickups } from './pickups';
 import type { Jobs } from './jobs';
@@ -24,7 +25,7 @@ export type Cheats = typeof CHEAT_DEFAULTS;
 export interface Ctx {
   scene: THREE.Scene; camera: THREE.PerspectiveCamera; renderer: THREE.WebGLRenderer;
   world: World; input: Input; player: Player; peds: Peds; traffic: Traffic; vehicles: Vehicle[]; combat: Combat; fx: Fx;
-  hud: Hud; phone: Phone; cam: CameraRig; pickups: Pickups; jobs: Jobs;
+  hud: Hud; phone: Phone; cam: CameraRig; pickups: Pickups; jobs: Jobs; interiors: Interiors;
   actors: Actor[];
   cheats: Cheats;
   wanted: number; wantedSeen: number; wantedLose: number;

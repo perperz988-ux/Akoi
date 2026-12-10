@@ -22,6 +22,7 @@ export class Npc extends Actor {
   tough = Math.random() < 0.3;
   walkSpeed = rand(1.3, 1.9);
   home = new THREE.Vector3();
+  dancer = false; inside = false;
 
   constructor(kind: ActorKind, look: Look, x: number, z: number) {
     super(kind, look, x, z);
@@ -93,7 +94,7 @@ export class Npc extends Actor {
     if (!this.alive || this.ragdolled || this.vehicle) return;
     this.fireCd -= dt; this.timer -= dt;
     const C = G.cheats; const P = G.player;
-    if (C.dance && this.kind !== 'cop') { this.pose = 'dance'; return; }
+    if ((C.dance && this.kind !== 'cop') || (this.dancer && this.state === 'idle')) { this.pose = 'dance'; return; }
     if (this.pose === 'dance') this.pose = 'idle';
     // threat acquisition
     this.thinkT -= dt;
@@ -262,12 +263,14 @@ export class Peds {
       const n = this.list[i];
       if (n.removed) { this.list.splice(i, 1); continue; }
       if (n.vehicle) continue;
+      if (n.inside) { if (!n.alive && n.deadTime > 25) { n.remove(); this.list.splice(i, 1); } continue; }
+      if (G.world.interior) continue;
       const d = Math.hypot(n.pos.x - pp.x, n.pos.z - pp.z);
       if (d > 130 || (!n.alive && n.deadTime > 25) || n.pos.y < -30) { n.remove(); this.list.splice(i, 1); }
     }
     this.spawnT -= dt;
     const onFoot = this.list.filter((n) => !n.vehicle).length;
-    if (this.spawnT <= 0 && onFoot < Math.round(G.density.peds * 30)) { this.spawnT = 0.15; this.spawnPed(pp); }
+    if (!G.world.interior && this.spawnT <= 0 && onFoot < Math.round(G.density.peds * 30)) { this.spawnT = 0.15; this.spawnPed(pp); }
     for (const n of this.list) {
       if (!n.alive) n.deadTime += dt;
       const d2 = n.pos.distanceToSquared(pp);
@@ -305,7 +308,7 @@ export class Peds {
     const cars = G.vehicles.filter((v) => v.ai?.kind === 'police' && !v.flies && !v.dead && v.driver?.alive).length;
     const helis = G.vehicles.filter((v) => v.def.id === 'policeheli' && !v.dead).length;
     const tanks = G.vehicles.filter((v) => v.ai?.kind === 'army' && !v.dead).length;
-    if (this.dispatchT <= 0 && w > 0 && P.alive) {
+    if (this.dispatchT <= 0 && w > 0 && P.alive && !G.world.interior) {
       this.dispatchT = 3;
       const wantCars = [0, 1, 2, 3, 4, 4][w];
       if (cars < wantCars) G.traffic.spawnPolice(pp);
