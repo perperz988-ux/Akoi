@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Imagen a 3D</title>
+<meta name="claude:search" content="Herramienta gratuita que convierte una imagen en un modelo 3D dentro del navegador. Subes una foto, ajustas profundidad, detalle y forma, giras el modelo en un visor 3D y lo descargas en GLB, OBJ o STL para impresión 3D. Parecida a un generador de relieves o litofanías.">
 <meta name="description" content="Convierte cualquier imagen en un modelo 3D gratis, sin créditos ni registro. Todo se procesa en tu navegador con IA de profundidad. Exporta GLB, OBJ y STL.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
@@ -387,7 +388,13 @@ $('vWire').addEventListener('click', () => { const on = !matTex.wireframe; matTe
 $('vSpin').addEventListener('click', () => { spin = !spin; $('vSpin').setAttribute('aria-pressed', spin); });
 
 /* ---------- export ---------- */
-function save(blob, name){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+let dl = null;
+try { window.claude?.use?.('downloads').then(d => dl = d).catch(() => {}); } catch {}
+async function save(blob, name){
+  if (dl) { try { await dl.save({ filename: name, data: blob }); return; } catch (e) { console.warn(e); } }
+  saveLink(blob, name);
+}
+function saveLink(blob, name){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 function exportMesh(){ const m = new THREE.Mesh(st.mesh.geometry, matTex); m.name = 'modelo'; return m; }
 $('eGlb').addEventListener('click', () => {
   status('Creando GLB…', 50);
