@@ -72,6 +72,10 @@ footer{font-size:14px;color:var(--muted)}
 #player .btn{border-color:#f3efe6;color:#f3efe6}
 #player .btn.go{color:var(--go-ink)}
 #frame{flex:1;width:100%;border:0;background:#000}
+#player.min .pbar{display:none}
+#show{display:none;position:absolute;left:8px;top:8px;z-index:2;width:34px;height:34px;border-radius:50%;border:0;background:rgba(0,0,0,.4);color:#fff;font:700 16px var(--body);cursor:pointer;opacity:.45}
+#player.min #show{display:block}
+#show:hover,#show:focus-visible{opacity:1}
 @media(max-width:600px){.search{max-width:none;margin-left:0}.top .btn{width:100%}}
 @media(prefers-reduced-motion:reduce){.cart{transition:none}.cart:hover{transform:none}}
 </style>
@@ -117,8 +121,10 @@ footer{font-size:14px;color:var(--muted)}
     <strong id="ptitle">Juego</strong>
     <button class="btn sm go" id="fs">Pantalla completa</button>
     <a class="btn sm" id="pdl" href="#" rel="noopener">Descargar</a>
+    <button class="btn sm" id="hide" title="Ocultar esta barra">Ocultar barra</button>
     <button class="btn sm" id="close">Cerrar ✕</button>
   </div>
+  <button id="show" aria-label="Mostrar barra">☰</button>
   <iframe id="frame" title="Juego" allow="fullscreen; autoplay; gamepad; accelerometer; gyroscope" allowfullscreen></iframe>
 </div>
 
@@ -176,7 +182,7 @@ function play(id){
   document.getElementById('ptitle').textContent=g.name;
   document.getElementById('pdl').href=DL+g.id+'.html';
   frame.src='games/'+g.id+'.html';
-  player.classList.add('on');document.body.style.overflow='hidden';
+  player.classList.remove('min');player.classList.add('on');document.body.style.overflow='hidden';
   setTimeout(()=>{try{frame.focus()}catch(e){}},300);
 }
 function close(){player.classList.remove('on');frame.src='about:blank';document.body.style.overflow='';
@@ -184,7 +190,12 @@ function close(){player.classList.remove('on');frame.src='about:blank';document.
 grid.addEventListener('click',e=>{const b=e.target.closest('[data-play]');if(b)play(b.dataset.play);});
 document.getElementById('close').addEventListener('click',close);
 document.getElementById('fs').addEventListener('click',()=>{
-  const el=player;(el.requestFullscreen?el.requestFullscreen():Promise.reject()).catch(()=>{});});
+  player.classList.add('min');
+  const el=player;(el.requestFullscreen?el.requestFullscreen({navigationUI:'hide'}):Promise.reject()).catch(()=>{});
+  try{screen.orientation.lock('landscape').catch(()=>{})}catch(e){}
+  setTimeout(()=>{try{frame.focus()}catch(e){}},300);});
+document.getElementById('hide').addEventListener('click',()=>{player.classList.add('min');try{frame.focus()}catch(e){}});
+document.getElementById('show').addEventListener('click',()=>player.classList.remove('min'));
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&player.classList.contains('on')&&!document.fullscreenElement)close();});
 render();
 }
