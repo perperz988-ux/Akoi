@@ -118,19 +118,12 @@ label.row output{color:var(--mut);font-variant-numeric:tabular-nums}
   </section>
 </main>
 
-<script type="importmap">
-{"imports":{
-  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-  "@huggingface/transformers":"https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5/dist/transformers.min.js"
-}}
+<script>
+window.addEventListener('error',e=>{const t=document.getElementById('stText');if(t){t.textContent='Error: '+(e.message||'no se pudo cargar')+'. Recarga la página.';document.getElementById('status').classList.add('on');}});
 </script>
+<script src="t3.js"></script>
 <script type="module">
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
-import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+const { THREE, OrbitControls, GLTFExporter, OBJExporter, STLExporter } = window.T3;
 
 const $ = id => document.getElementById(id);
 const st = { img:null, imgURL:null, mode:'ai', shape:'vol', depthMap:null, alpha:null, W:0, H:0, tex:null, mesh:null };
@@ -211,7 +204,7 @@ let tf = null;
 async function getTF(){
   if (tf) return tf;
   status('Cargando motor de IA…', 3);
-  tf = await import('@huggingface/transformers');
+  tf = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5/dist/transformers.min.js');
   tf.env.allowLocalModels = false;
   return tf;
 }
@@ -244,6 +237,7 @@ async function computeMaps(){
   if (st.mode === 'lum') {
     for (let i = 0; i < n; i++) depth[i] = (0.2126*px[i*4] + 0.7152*px[i*4+1] + 0.0722*px[i*4+2]) / 255;
   } else {
+    try {
     const est = await getPipe('depth-estimation', 'onnx-community/depth-anything-v2-small', 'modelo de profundidad');
     status('Calculando profundidad con IA…', 70);
     const { RawImage } = tf;
@@ -254,8 +248,13 @@ async function computeMaps(){
     c2.getContext('2d').drawImage(dc, 0, 0, W, H);
     const dp = c2.getContext('2d').getImageData(0, 0, W, H).data;
     for (let i = 0; i < n; i++) depth[i] = dp[i*4] / 255;
+    } catch (err) {
+      console.warn(err);
+      for (let i = 0; i < n; i++) depth[i] = (0.2126*px[i*4] + 0.7152*px[i*4+1] + 0.0722*px[i*4+2]) / 255;
+      st.aiFailed = true;
+    }
   }
-  if ($('rmbg').checked) {
+  if ($('rmbg').checked) try {
     const seg = await getPipe('background-removal', 'briaai/RMBG-1.4', 'modelo para quitar fondo');
     status('Quitando el fondo…', 85);
     const { RawImage } = tf;
@@ -265,7 +264,7 @@ async function computeMaps(){
     c3.getContext('2d').drawImage(m, 0, 0, W, H);
     const mp = c3.getContext('2d').getImageData(0, 0, W, H).data;
     for (let i = 0; i < n; i++) alpha[i] = Math.min(alpha[i], mp[i*4+3] / 255);
-  }
+  } catch (err) { console.warn(err); st.aiFailed = true; }
   // normalise
   let lo = Infinity, hi = -Infinity;
   for (let i = 0; i < n; i++) if (alpha[i] > 0.5) { lo = Math.min(lo, depth[i]); hi = Math.max(hi, depth[i]); }
@@ -374,7 +373,7 @@ $('go').addEventListener('click', async () => {
     $('empty').hidden = true; $('viewBtns').hidden = false;
     for (const b of ['eGlb','eObj','eStl']) $(b).disabled = false;
     cam.position.set(0.9, 0.4, 2.6); ctl.target.set(0, 0, 0);
-    status('¡Listo! Ajusta la forma o descarga el modelo.', 100, true);
+    status(st.aiFailed ? 'Listo, pero la IA no se pudo descargar (revisa tu conexión): se usó el modo Brillo.' : '¡Listo! Ajusta la forma o descarga el modelo.', 100, true); st.aiFailed = false;
   } catch (err) {
     console.error(err);
     status('No se pudo generar: ' + (err?.message || err) + '. Prueba el modo “Brillo” o revisa tu conexión.', 0, true);
