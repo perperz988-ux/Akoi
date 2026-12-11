@@ -3,6 +3,7 @@ name: Build Android APK
 on:
   push:
     branches: [ main, 'claude/**' ]
+    paths-ignore: [ "docs/**", ".github/workflows/games-portal.yml" ]
   workflow_dispatch:
 
 jobs:

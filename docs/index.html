@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mis juegos</title>
+<meta name="claude:search" content="Portal de juegos propios: una estantería de cartuchos con capturas donde cada juego se abre y se juega en el navegador o se descarga como archivo HTML o APK de Android. Incluye mundos abiertos, un simulador de vuelo y un mundo de bloques en un planeta redondo. Parecido a una tienda o biblioteca de juegos tipo arcade.">
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Rubik:wght@400;500;700&display=swap">
+<style>
+/* VOICE  a game shelf: playful, confident, ready to press start
+   IDEA   a row of game cartridges on an asphalt shelf, each with a printed label and a screenshot window
+   PICTURE the cartridges themselves: screenshot windows, label strips, chunky Play buttons
+   COLOUR asphalt ground, tangerine sunset as action colour, sea teal support, paper-white labels
+   TYPE   Dela Gothic One for names, Rubik for everything else
+   LAYOUT modest header with download-all, filter row, cartridge grid, full-screen player overlay */
+:root{color-scheme:light dark;
+  --bg:light-dark(#efe9df,#15161a);--shelf:light-dark(#e2d9cb,#1e2026);--card:light-dark(#fffdf8,#24262d);
+  --ink:light-dark(#18181c,#f3efe6);--muted:light-dark(#5d5a55,#aaa59c);--line:light-dark(#d4cabb,#33363f);
+  --go:#ff6a2b;--go-ink:#1b0d05;--sea:light-dark(#0f8f84,#35c9b9);
+  --disp:"Dela Gothic One","Arial Black",Impact,sans-serif;--body:"Rubik",system-ui,-apple-system,"Segoe UI",sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--body);overflow-x:clip}
+a{color:inherit}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header.band{padding-bottom:12px}
+.top{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:20px}
+h1{font:400 clamp(36px,6vw,64px)/1.02 var(--disp);margin:0;letter-spacing:-.01em;text-wrap:balance}
+.lede{margin:10px 0 0;max-width:38em;color:var(--muted);font-size:17px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:12px;border:2px solid var(--ink);background:transparent;color:var(--ink);font:700 15px var(--body);text-decoration:none;cursor:pointer;white-space:nowrap}
+.btn:focus-visible,.chip:focus-visible,input:focus-visible{outline:3px solid var(--sea);outline-offset:2px}
+.btn.go{background:var(--go);border-color:var(--go);color:var(--go-ink)}
+.btn.go:hover{filter:brightness(1.08)}
+.btn.ghost:hover{background:var(--shelf)}
+.btn.sm{min-height:40px;padding:0 12px;font-size:14px;border-width:1.5px}
+.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:26px}
+.chip{min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font:500 15px var(--body);cursor:pointer}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.search{flex:1 1 220px;max-width:340px;margin-left:auto}
+.search input{width:100%;min-height:44px;border-radius:999px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);padding:0 18px;font:16px var(--body)}
+.shelf{background:var(--shelf);border-block:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:22px}
+.cart{display:flex;flex-direction:column;background:var(--card);border:1.5px solid var(--line);border-radius:18px 18px 10px 10px;overflow:hidden;box-shadow:0 10px 0 -4px var(--line);transition:transform .2s}
+.cart:hover{transform:translateY(-3px)}
+.shot{position:relative;aspect-ratio:16/9;background:#0c0d10;overflow:hidden;border-bottom:6px solid var(--g,var(--go))}
+.shot img{width:100%;height:100%;object-fit:cover;display:block}
+.shot .ph{position:absolute;inset:0;display:grid;place-items:center;font:400 34px var(--disp);color:#fff;background:radial-gradient(circle at 30% 70%,#2bb3a0,transparent 55%),radial-gradient(circle at 75% 30%,#ffb347,transparent 50%),#0e5d6e}
+.badges{position:absolute;left:10px;top:10px;display:flex;gap:6px;flex-wrap:wrap}
+.badge{font:700 12px/1 var(--body);padding:6px 8px;border-radius:7px;background:rgba(10,10,12,.78);color:#fff}
+.body{padding:16px 18px 18px;display:flex;flex-direction:column;gap:8px;flex:1}
+.cart h2{font:400 24px/1.1 var(--disp);margin:0}
+.genre{font-size:14px;color:var(--sea);font-weight:700;margin:0}
+.desc{margin:0;color:var(--muted);font-size:15px;flex:1}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.acts .go{flex:1 1 120px}
+.size{font-size:13px;opacity:.7}
+.empty{padding:40px 0;text-align:center;color:var(--muted)}
+.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:22px}
+.how h3{font:400 20px var(--disp);margin:0 0 6px}
+.how p{margin:0;color:var(--muted)}
+footer{font-size:14px;color:var(--muted)}
+/* player */
+#player{position:fixed;inset:0;z-index:50;background:#000;display:none;flex-direction:column}
+#player.on{display:flex}
+#player .pbar{display:flex;gap:8px;align-items:center;padding:8px 10px;background:#111216;color:#f3efe6;flex-wrap:wrap}
+#player .pbar strong{font:400 18px var(--disp);margin-right:auto;padding-left:6px}
+#player .btn{border-color:#f3efe6;color:#f3efe6}
+#player .btn.go{color:var(--go-ink)}
+#frame{flex:1;width:100%;border:0;background:#000}
+@media(max-width:600px){.search{max-width:none;margin-left:0}.top .btn{width:100%}}
+@media(prefers-reduced-motion:reduce){.cart{transition:none}.cart:hover{transform:none}}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>Mis juegos</h1>
+        <p class="lede">Juega cualquiera directamente en el navegador, o descárgalo: cada juego es un solo archivo HTML que funciona sin instalar nada, y algunos tienen APK para Android.</p>
+      </div>
+      <a class="btn go" id="all" href="#" rel="noopener">Descargar todos (.zip)</a>
+    </div>
+    <div class="bar" role="toolbar" aria-label="Filtrar juegos">
+      <button class="chip" data-f="all" aria-pressed="true">Todos</button>
+      <button class="chip" data-f="web" aria-pressed="false">Jugar en el navegador</button>
+      <button class="chip" data-f="apk" aria-pressed="false">Con APK Android</button>
+      <label class="search"><span class="sr" hidden>Buscar</span><input id="q" type="search" placeholder="Buscar juego…" aria-label="Buscar juego"></label>
+    </div>
+  </div>
+</header>
+
+<main class="band shelf">
+  <div class="wrap">
+    <div class="grid" id="grid"></div>
+    <p class="empty" id="empty" hidden>Ningún juego coincide con la búsqueda.</p>
+  </div>
+</main>
+
+<section class="band">
+  <div class="wrap how">
+    <div><h3>Jugar</h3><p>Pulsa <b>Jugar</b> y el juego se abre aquí mismo a pantalla completa. Funciona con teclado y ratón, y la mayoría también con controles táctiles en el móvil.</p></div>
+    <div><h3>Descargar HTML</h3><p>Guarda el archivo <b>.html</b> y ábrelo con doble clic en cualquier navegador, incluso sin conexión (Santa Martha y Roadster City necesitan internet la primera vez para cargar el motor 3D).</p></div>
+    <div><h3>Instalar en Android</h3><p>Descarga el <b>.apk</b> en el móvil, ábrelo y permite «instalar apps desconocidas» si Android lo pide.</p></div>
+  </div>
+</section>
+
+<footer class="band"><div class="wrap">Descargas alojadas en las versiones (releases) de GitHub del repositorio Akoi.</div></footer>
+
+<div id="player" role="dialog" aria-modal="true" aria-label="Jugando">
+  <div class="pbar">
+    <strong id="ptitle">Juego</strong>
+    <button class="btn sm go" id="fs">Pantalla completa</button>
+    <a class="btn sm" id="pdl" href="#" rel="noopener">Descargar</a>
+    <button class="btn sm" id="close">Cerrar ✕</button>
+  </div>
+  <iframe id="frame" title="Juego" allow="fullscreen; autoplay; gamepad; accelerometer; gyroscope" allowfullscreen></iframe>
+</div>
+
+<script>
+{
+const REL='https://github.com/perperz988-ux/Akoi/releases/download/';
+const DL=REL+'juegos-latest/';
+const games=[
+  {id:'port-solano',name:'Port Solano',genre:'Mundo abierto · acción',color:'#f2c14e',web:true,
+   desc:'Ciudad costera de 3 km con 12 misiones de historia, 30 vehículos, policía con 5 niveles de búsqueda y modo Free Roam con trucos.',size:'0,9 MB'},
+  {id:'neon-bay-chaos',name:'Neon Bay Chaos',genre:'Sandbox ochentero',color:'#ff4fb8',web:true,
+   desc:'Ciudad de playa neón con muñecos ragdoll: coches, motos, tanques, helicópteros y un platillo volante, más un teléfono lleno de trucos.',size:'0,7 MB'},
+  {id:'orbia',name:'Orbia',genre:'Mundo de bloques',color:'#5fbf4a',web:true,apk:REL+'orbia-latest/Orbia.apk',apkSize:'6 MB',
+   desc:'Construye y explora en un planeta redondo de bloques, con bosques, una luna a la que viajar y tu propia skin.',size:'0,7 MB'},
+  {id:'skyward',name:'Skyward',genre:'Simulador de vuelo',color:'#6fb3ff',web:true,apk:REL+'skyward-latest/Skyward.apk',apkSize:'6,5 MB',
+   desc:'Vuelo libre, carrera de piloto, retos de aterrizaje, exploración del mundo, varios aviones y aeropuertos.',size:'3,7 MB'},
+  {id:'santa-martha',name:'Santa Martha',genre:'Mundo abierto · barrio',color:'#e6007e',web:true,
+   desc:'Acabas de llegar a la colonia: róbate cualquier carro, platica con la banda y conviértete en leyenda del barrio. Modo historia y mundo abierto.',size:'0,2 MB'},
+  {id:'roadster-city',name:'Roadster City',genre:'Conducción · persecuciones',color:'#b98cff',web:true,
+   desc:'Recoge cargas, escapa de la policía, usa el turbo y gasta el dinero en el taller. Con vista en primera persona y modo volar.',size:'0,1 MB'},
+  {id:'recreo-sin-ley',name:'Recreo Sin Ley',genre:'Aventura escolar',color:'#ffc42e',web:true,
+   desc:'Eres Tito, el niño más imprudente de la escuela: haz travesuras, gana dulces y que no te lleve el prefecto a la dirección.',size:'64 KB'},
+  {id:'isla-brava',name:'Isla Brava',genre:'Solo Android',color:'#2bb3a0',web:false,noimg:true,apk:REL+'isla-brava-build-22/isla-brava.apk',apkSize:'9,5 MB',
+   desc:'Disponible como aplicación de Android. Descarga el APK e instálalo en tu móvil.'}
+];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const grid=document.getElementById('grid'),empty=document.getElementById('empty'),q=document.getElementById('q');
+let filter='all';
+document.getElementById('all').href=DL+'todos-los-juegos.zip';
+const card=g=>`<article class="cart" style="--g:${g.color}">
+  <div class="shot">${g.noimg?`<div class="ph">${esc(g.name)}</div>`:`<img src="img/${g.id}.jpg" alt="Pantalla de título de ${esc(g.name)}" loading="lazy">`}
+    <div class="badges">${g.web?'<span class="badge">Navegador</span>':''}${g.apk?'<span class="badge">Android</span>':''}</div></div>
+  <div class="body">
+    <p class="genre">${esc(g.genre)}</p>
+    <h2>${esc(g.name)}</h2>
+    <p class="desc">${esc(g.desc)}</p>
+    <div class="acts">
+      ${g.web?`<button class="btn go" data-play="${g.id}">▶ Jugar</button>
+      <a class="btn sm ghost" href="${DL+g.id}.html" rel="noopener" title="Archivo HTML · ${esc(g.size)}">HTML <span class="size">${esc(g.size)}</span></a>`:''}
+      ${g.apk?`<a class="btn sm ${g.web?'ghost':'go'}" href="${g.apk}" rel="noopener">APK <span class="size">${esc(g.apkSize)}</span></a>`:''}
+    </div>
+  </div></article>`;
+function render(){
+  const t=q.value.trim().toLowerCase();
+  const list=games.filter(g=>(filter==='all'||(filter==='web'&&g.web)||(filter==='apk'&&g.apk))&&(!t||(g.name+' '+g.genre+' '+g.desc).toLowerCase().includes(t)));
+  grid.innerHTML=list.map(card).join('');
+  empty.hidden=list.length>0;
+}
+document.querySelectorAll('.chip').forEach(c=>c.addEventListener('click',()=>{
+  filter=c.dataset.f;document.querySelectorAll('.chip').forEach(x=>x.setAttribute('aria-pressed',x===c));render();}));
+q.addEventListener('input',render);
+const player=document.getElementById('player'),frame=document.getElementById('frame');
+function play(id){
+  const g=games.find(x=>x.id===id);if(!g)return;
+  document.getElementById('ptitle').textContent=g.name;
+  document.getElementById('pdl').href=DL+g.id+'.html';
+  frame.src='games/'+g.id+'.html';
+  player.classList.add('on');document.body.style.overflow='hidden';
+  setTimeout(()=>{try{frame.focus()}catch(e){}},300);
+}
+function close(){player.classList.remove('on');frame.src='about:blank';document.body.style.overflow='';
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});}
+grid.addEventListener('click',e=>{const b=e.target.closest('[data-play]');if(b)play(b.dataset.play);});
+document.getElementById('close').addEventListener('click',close);
+document.getElementById('fs').addEventListener('click',()=>{
+  const el=player;(el.requestFullscreen?el.requestFullscreen():Promise.reject()).catch(()=>{});});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&player.classList.contains('on')&&!document.fullscreenElement)close();});
+render();
+}
+</script>
+</body>
+</html>

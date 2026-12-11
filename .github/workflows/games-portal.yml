@@ -1,0 +1,28 @@
+name: Publicar descargas de juegos
+
+on:
+  push:
+    branches: [ 'claude/**' ]
+    paths: [ 'docs/games/**', '.github/workflows/games-portal.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Empaquetar todos los juegos
+        run: |
+          cd docs/games
+          zip -9 -q ../../todos-los-juegos.zip *.html
+      - name: Publicar en la release "juegos-latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete juegos-latest --yes --cleanup-tag || true
+          gh release create juegos-latest docs/games/*.html todos-los-juegos.zip \
+            --target "$GITHUB_SHA" --title "Mis juegos (descargas)" \
+            --notes "Cada juego es un solo archivo HTML: descárgalo y ábrelo en cualquier navegador. todos-los-juegos.zip los contiene todos. Portal: docs/index.html"
