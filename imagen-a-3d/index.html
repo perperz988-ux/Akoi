@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Imagen a 3D</title>
+<meta name="description" content="Convierte cualquier imagen en un modelo 3D gratis, sin créditos ni registro. Todo se procesa en tu navegador con IA de profundidad. Exporta GLB, OBJ y STL.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: taller directo y práctico, sin adornos.
+IDEA: una mesa de trabajo de escultor digital: la imagen entra, el modelo sale.
+PICTURE: el visor 3D en vivo ocupa la mayor parte de la pantalla.
+COLOUR and TYPE: negro y blanco con un campo menta; Space Grotesk + Inter.
+LAYOUT: panel de controles a la izquierda, visor a la derecha; apilado en móvil.
+*/
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b0b0c);--ink:light-dark(#0b0b0c,#f2f2f2);--mut:light-dark(#5b5b62,#a3a3ab);--line:light-dark(#e3e3e6,#26262b);--mint:#b8f5d0;--panel:light-dark(#f6f6f7,#141417)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:14px max(3vw,16px);border-bottom:1px solid var(--line)}
+h1{font:700 26px/1.05 "Space Grotesk",system-ui,sans-serif;margin:0}
+header p{margin:0;color:var(--mut);font-size:14px}
+.free{background:var(--mint);color:#0b0b0c;font-weight:600;font-size:13px;padding:4px 10px;border-radius:99px}
+main{display:grid;grid-template-columns:340px minmax(0,1fr);height:calc(100% - 62px);min-height:560px}
+aside{border-right:1px solid var(--line);background:var(--panel);overflow-y:auto;padding:18px}
+h2{font:700 15px/1.2 "Space Grotesk",sans-serif;margin:20px 0 10px}
+h2:first-child{margin-top:0}
+.drop{display:grid;place-items:center;text-align:center;border:2px dashed var(--line);border-radius:12px;min-height:130px;padding:14px;cursor:pointer;background:var(--bg);transition:border-color .15s}
+.drop.over,.drop:hover{border-color:var(--ink)}
+.drop img{max-width:100%;max-height:150px;border-radius:6px;display:block}
+.drop small{color:var(--mut);font-size:13px}
+label.row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;margin:10px 0;font-size:14px}
+label.row input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--ink);height:28px}
+label.row output{color:var(--mut);font-variant-numeric:tabular-nums}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.seg button,.btn{font:600 14px Inter,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;padding:8px 10px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.go{background:var(--mint);color:#0b0b0c;border-color:transparent;width:100%;font-size:16px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn:focus-visible,.seg button:focus-visible,.drop:focus-visible{outline:3px solid #3fa66b;outline-offset:2px}
+.chk{display:flex;gap:10px;align-items:center;font-size:14px;margin:10px 0;min-height:32px}
+.chk input{width:20px;height:20px;accent-color:var(--ink)}
+.exp{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.hint{color:var(--mut);font-size:13px;margin:6px 0 0}
+.stage{position:relative;background:radial-gradient(circle at 50% 40%,light-dark(#ffffff,#1b1b20),light-dark(#e9e9ec,#08080a))}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.status{position:absolute;left:16px;bottom:16px;right:16px;max-width:520px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:14px;display:none}
+.status.on{display:block}
+.bar{height:6px;background:var(--line);border-radius:6px;margin-top:8px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#3fa66b;transition:width .2s}
+.empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;pointer-events:none;color:var(--mut)}
+.empty b{display:block;font:700 clamp(22px,3vw,34px)/1.1 "Space Grotesk",sans-serif;color:var(--ink);margin-bottom:8px}
+.stats{position:absolute;top:12px;right:12px;font-size:12px;color:var(--mut);background:var(--bg);border:1px solid var(--line);padding:4px 8px;border-radius:8px;display:none}
+.view{position:absolute;top:12px;left:12px;display:flex;gap:6px;flex-wrap:wrap}
+.view button{min-height:36px;font-size:13px}
+@media(max-width:800px){main{grid-template-columns:minmax(0,1fr);height:auto}aside{border-right:0;border-bottom:1px solid var(--line);order:2}.stage{min-height:62vh;order:1}.stats{top:auto;bottom:12px}.status{bottom:44px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Imagen a 3D</h1>
+  <span class="free">Gratis · sin créditos · sin registro</span>
+  <p>Todo se procesa en tu navegador. Tus imágenes no se suben a ningún servidor.</p>
+</header>
+<main>
+  <aside>
+    <h2>1. Imagen</h2>
+    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Elegir imagen">
+      <div id="dropInner"><b>Suelta una imagen aquí</b><br><small>o toca para elegir (JPG, PNG, WebP)</small></div>
+    </div>
+    <input type="file" id="file" accept="image/*" hidden>
+
+    <h2>2. Cómo calcular la forma</h2>
+    <div class="seg" id="modeSeg">
+      <button data-v="ai" aria-pressed="true">Profundidad IA</button>
+      <button data-v="lum" aria-pressed="false">Brillo (rápido)</button>
+    </div>
+    <p class="hint" id="modeHint">La IA (Depth Anything V2) estima qué está cerca y qué lejos. La primera vez descarga ~25 MB y luego queda en caché.</p>
+    <label class="chk"><input type="checkbox" id="rmbg"> Quitar fondo con IA (descarga ~45 MB)</label>
+    <label class="chk"><input type="checkbox" id="invert"> Invertir altura</label>
+
+    <h2>3. Forma del modelo</h2>
+    <div class="seg" id="shapeSeg">
+      <button data-v="vol" aria-pressed="true">Volumen</button>
+      <button data-v="rel" aria-pressed="false">Relieve con base</button>
+    </div>
+    <label class="row">Profundidad <output id="oDepth"></output><input type="range" id="depth" min="0.05" max="1.5" step="0.01" value="0.45"></label>
+    <label class="row">Detalle (resolución) <output id="oRes"></output><input type="range" id="res" min="48" max="400" step="8" value="200"></label>
+    <label class="row">Suavizado <output id="oSmooth"></output><input type="range" id="smooth" min="0" max="8" step="1" value="2"></label>
+    <label class="row">Recortar fondo (umbral) <output id="oCut"></output><input type="range" id="cut" min="0" max="0.9" step="0.01" value="0"></label>
+    <label class="row">Grosor de base <output id="oBase"></output><input type="range" id="base" min="0" max="0.4" step="0.01" value="0.05"></label>
+
+    <h2>4. Generar y descargar</h2>
+    <button class="btn go" id="go" disabled>Generar modelo 3D</button>
+    <div class="exp" style="margin-top:8px">
+      <button class="btn" id="eGlb" disabled>GLB</button>
+      <button class="btn" id="eObj" disabled>OBJ</button>
+      <button class="btn" id="eStl" disabled>STL</button>
+    </div>
+    <p class="hint">GLB lleva color (Blender, Roblox, web). STL es para impresión 3D. Los ajustes de forma se aplican al instante después de generar.</p>
+  </aside>
+  <section class="stage" id="stage">
+    <canvas id="cv"></canvas>
+    <div class="empty" id="empty"><div><b>Tu modelo aparecerá aquí</b>Elige una imagen y pulsa “Generar modelo 3D”.<br>Arrastra para girar, rueda o pellizco para acercar.</div></div>
+    <div class="view" id="viewBtns" hidden>
+      <button class="btn" id="vTex" aria-pressed="true">Color</button>
+      <button class="btn" id="vClay">Arcilla</button>
+      <button class="btn" id="vWire">Malla</button>
+      <button class="btn" id="vSpin">Girar</button>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="status" id="status"><span id="stText"></span><div class="bar"><i id="stBar"></i></div></div>
+  </section>
+</main>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+  "@huggingface/transformers":"https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5/dist/transformers.min.js"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
+import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+
+const $ = id => document.getElementById(id);
+const st = { img:null, imgURL:null, mode:'ai', shape:'vol', depthMap:null, alpha:null, W:0, H:0, tex:null, mesh:null };
+
+/* ---------- 3D scene ---------- */
+const cv = $('cv'), stage = $('stage');
+const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
+cam.position.set(0, 0.2, 3);
+const ctl = new OrbitControls(cam, cv);
+ctl.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 1.6));
+const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(2, 3, 4); scene.add(key);
+const rim = new THREE.DirectionalLight(0xffffff, 0.7); rim.position.set(-3, 1, -3); scene.add(rim);
+const matTex = new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0, side: THREE.DoubleSide });
+const matClay = new THREE.MeshStandardMaterial({ color: 0xd8d2c8, roughness: 0.6, side: THREE.DoubleSide });
+let spin = false;
+
+function resize(){ const r = stage.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); cam.aspect = r.width / Math.max(1, r.height); cam.updateProjectionMatrix(); }
+const ro = new ResizeObserver(resize); ro.observe(stage);
+renderer.setAnimationLoop(() => { if (spin && st.mesh) st.mesh.rotation.y += 0.01; ctl.update(); renderer.render(scene, cam); });
+
+/* ---------- UI ---------- */
+const fmt = { depth:v=>(+v).toFixed(2), res:v=>v+' px', smooth:v=>v, cut:v=>Math.round(v*100)+'%', base:v=>(+v).toFixed(2) };
+for (const k of Object.keys(fmt)) {
+  const el = $(k), out = $('o' + k[0].toUpperCase() + k.slice(1));
+  const upd = () => out.textContent = fmt[k](el.value);
+  upd();
+  el.addEventListener('input', () => { upd(); if (k === 'res' && st.depthRaw) prepareMaps(); scheduleBuild(); });
+}
+function seg(id, keyName, cb){ $(id).addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; for (const x of $(id).children) x.setAttribute('aria-pressed', x === b); st[keyName] = b.dataset.v; cb && cb(); }); }
+seg('modeSeg', 'mode', () => { $('modeHint').textContent = st.mode === 'ai' ? 'La IA (Depth Anything V2) estima qué está cerca y qué lejos. La primera vez descarga ~25 MB y luego queda en caché.' : 'Usa el brillo de cada píxel como altura. Instantáneo, ideal para logos, dibujos y litofanías.'; st.depthRaw = null; });
+seg('shapeSeg', 'shape', scheduleBuild);
+$('invert').addEventListener('change', () => { if (st.depthRaw) { prepareMaps(); scheduleBuild(); } });
+
+const drop = $('drop'), file = $('file');
+drop.addEventListener('click', () => file.click());
+drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); file.click(); } });
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+file.addEventListener('change', () => file.files[0] && loadFile(file.files[0]));
+window.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/')); if (f) loadFile(f); });
+
+function loadFile(f){
+  if (!f.type.startsWith('image/')) return status('Ese archivo no es una imagen.', 0, true);
+  if (st.imgURL) URL.revokeObjectURL(st.imgURL);
+  st.imgURL = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = () => {
+    st.img = img; st.depthRaw = null;
+    const inner = $('dropInner'); inner.textContent = '';
+    const p = document.createElement('img'); p.src = st.imgURL; p.alt = 'Vista previa'; inner.append(p);
+    $('go').disabled = false;
+  };
+  img.src = st.imgURL;
+}
+
+function status(msg, pct, done){
+  const s = $('status'); s.classList.add('on'); $('stText').textContent = msg;
+  $('stBar').style.width = (pct == null ? 0 : Math.round(pct)) + '%';
+  clearTimeout(status.t); if (done) status.t = setTimeout(() => s.classList.remove('on'), 3500);
+}
+
+/* ---------- image helpers ---------- */
+function imageCanvas(img, maxSide){
+  const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
+let tf = null;
+async function getTF(){
+  if (tf) return tf;
+  status('Cargando motor de IA…', 3);
+  tf = await import('@huggingface/transformers');
+  tf.env.allowLocalModels = false;
+  return tf;
+}
+const pipes = {};
+async function getPipe(task, model, label){
+  if (pipes[model]) return pipes[model];
+  const { pipeline } = await getTF();
+  const files = {};
+  const progress_callback = p => {
+    if (p.status === 'progress' && p.total) {
+      files[p.file] = [p.loaded, p.total];
+      let a = 0, b = 0; for (const [l, t] of Object.values(files)) { a += l; b += t; }
+      status(`Descargando ${label}: ${(a/1048576).toFixed(1)} / ${(b/1048576).toFixed(1)} MB (solo la primera vez)`, a / b * 100);
+    }
+  };
+  let pipe;
+  try { pipe = await pipeline(task, model, { device: 'webgpu', dtype: 'fp32', progress_callback }); }
+  catch { pipe = await pipeline(task, model, { device: 'wasm', dtype: 'q8', progress_callback }); }
+  return pipes[model] = pipe;
+}
+
+/* ---------- maps ---------- */
+async function computeMaps(){
+  const src = imageCanvas(st.img, 1024);
+  const W = src.width, H = src.height, n = W * H;
+  const px = src.getContext('2d').getImageData(0, 0, W, H).data;
+  const depth = new Float32Array(n), alpha = new Float32Array(n);
+  for (let i = 0; i < n; i++) alpha[i] = px[i*4+3] / 255;
+
+  if (st.mode === 'lum') {
+    for (let i = 0; i < n; i++) depth[i] = (0.2126*px[i*4] + 0.7152*px[i*4+1] + 0.0722*px[i*4+2]) / 255;
+  } else {
+    const est = await getPipe('depth-estimation', 'onnx-community/depth-anything-v2-small', 'modelo de profundidad');
+    status('Calculando profundidad con IA…', 70);
+    const { RawImage } = tf;
+    const out = await est(await RawImage.fromCanvas(src));
+    const d = Array.isArray(out) ? out[0].depth : out.depth;
+    const dc = d.toCanvas();
+    const c2 = document.createElement('canvas'); c2.width = W; c2.height = H;
+    c2.getContext('2d').drawImage(dc, 0, 0, W, H);
+    const dp = c2.getContext('2d').getImageData(0, 0, W, H).data;
+    for (let i = 0; i < n; i++) depth[i] = dp[i*4] / 255;
+  }
+  if ($('rmbg').checked) {
+    const seg = await getPipe('background-removal', 'briaai/RMBG-1.4', 'modelo para quitar fondo');
+    status('Quitando el fondo…', 85);
+    const { RawImage } = tf;
+    const out = await seg(await RawImage.fromCanvas(src));
+    const m = (Array.isArray(out) ? out[0] : out).toCanvas();
+    const c3 = document.createElement('canvas'); c3.width = W; c3.height = H;
+    c3.getContext('2d').drawImage(m, 0, 0, W, H);
+    const mp = c3.getContext('2d').getImageData(0, 0, W, H).data;
+    for (let i = 0; i < n; i++) alpha[i] = Math.min(alpha[i], mp[i*4+3] / 255);
+  }
+  // normalise
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) if (alpha[i] > 0.5) { lo = Math.min(lo, depth[i]); hi = Math.max(hi, depth[i]); }
+  if (!(hi > lo)) { lo = 0; hi = 1; }
+  for (let i = 0; i < n; i++) depth[i] = Math.min(1, Math.max(0, (depth[i] - lo) / (hi - lo)));
+  st.depthRaw = { depth, alpha, W, H };
+
+  if (st.tex) st.tex.dispose();
+  st.tex = new THREE.CanvasTexture(imageCanvas(st.img, 2048));
+  st.tex.colorSpace = THREE.SRGBColorSpace; st.tex.flipY = false;
+  matTex.map = st.tex; matTex.needsUpdate = true;
+}
+
+function sample(arr, W, H, x, y){ // bilinear
+  const fx = Math.min(W - 1, Math.max(0, x)), fy = Math.min(H - 1, Math.max(0, y));
+  const x0 = fx | 0, y0 = fy | 0, x1 = Math.min(W - 1, x0 + 1), y1 = Math.min(H - 1, y0 + 1), ax = fx - x0, ay = fy - y0;
+  return (arr[y0*W+x0]*(1-ax) + arr[y0*W+x1]*ax)*(1-ay) + (arr[y1*W+x0]*(1-ax) + arr[y1*W+x1]*ax)*ay;
+}
+function prepareMaps(){
+  const { depth, alpha, W, H } = st.depthRaw, R = +$('res').value;
+  const gw = W >= H ? R : Math.max(8, Math.round(R * W / H)), gh = W >= H ? Math.max(8, Math.round(R * H / W)) : R;
+  const d = new Float32Array(gw * gh), a = new Float32Array(gw * gh);
+  const inv = $('invert').checked;
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const sx = x / (gw - 1) * (W - 1), sy = y / (gh - 1) * (H - 1);
+    const v = sample(depth, W, H, sx, sy);
+    d[y*gw+x] = inv ? 1 - v : v; a[y*gw+x] = sample(alpha, W, H, sx, sy);
+  }
+  st.grid = { d, a, gw, gh };
+}
+function blur(src, w, h, passes){
+  let a = src.slice(), b = new Float32Array(a.length);
+  for (let p = 0; p < passes; p++) {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let s = 0, c = 0;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const xx = x + i, yy = y + j; if (xx >= 0 && yy >= 0 && xx < w && yy < h) { s += a[yy*w+xx]; c++; } }
+      b[y*w+x] = s / c;
+    }
+    [a, b] = [b, a];
+  }
+  return a;
+}
+
+/* ---------- mesh ---------- */
+function buildMesh(){
+  if (!st.grid) return;
+  const { a, gw, gh } = st.grid;
+  const d = blur(st.grid.d, gw, gh, +$('smooth').value);
+  const depthK = +$('depth').value, cut = +$('cut').value, base = +$('base').value, vol = st.shape === 'vol';
+  const sx = gw >= gh ? 1 : gw / gh, sy = gh > gw ? 1 : gh / gw; // fit in 2x2 box
+  const N = gw * gh, inside = new Uint8Array(N);
+  for (let i = 0; i < N; i++) inside[i] = a[i] > 0.5 && d[i] >= cut ? 1 : 0;
+
+  const pos = new Float32Array(N * 2 * 3), uv = new Float32Array(N * 2 * 2);
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const i = y*gw + x, X = (x/(gw-1)*2 - 1) * sx, Y = (1 - y/(gh-1)*2) * sy;
+    const h = cut < 1 ? Math.max(0, (d[i] - cut) / (1 - cut)) : 0;
+    const zf = base / 2 + h * depthK, zb = vol ? -(base / 2 + h * depthK * 0.6) : -base / 2;
+    pos.set([X, Y, zf], i*3); pos.set([X, Y, zb], (N + i)*3);
+    uv.set([x/(gw-1), y/(gh-1)], i*2); uv.set([x/(gw-1), y/(gh-1)], (N + i)*2);
+  }
+  const idx = [], edges = new Map();
+  const addEdge = (p, q) => { const k = p < q ? p * N + q : q * N + p; const e = edges.get(k); if (e) e.c++; else edges.set(k, { p, q, c: 1 }); };
+  for (let y = 0; y < gh - 1; y++) for (let x = 0; x < gw - 1; x++) {
+    const i0 = y*gw + x, i1 = i0 + 1, i2 = i0 + gw, i3 = i2 + 1;
+    if (!(inside[i0] && inside[i1] && inside[i2] && inside[i3])) continue;
+    idx.push(i0, i2, i1, i1, i2, i3);                           // front
+    idx.push(N+i0, N+i1, N+i2, N+i1, N+i3, N+i2);               // back
+    addEdge(i0, i2); addEdge(i2, i1); addEdge(i1, i0); addEdge(i1, i2); addEdge(i2, i3); addEdge(i3, i1);
+  }
+  // side walls on boundary edges (edges used by exactly one front triangle), oriented outward
+  const dir = new Map();
+  for (let t = 0; t < idx.length; t += 12) {
+    const tri = [idx[t], idx[t+1], idx[t+2], idx[t+3], idx[t+4], idx[t+5]];
+    for (const o of [0, 3]) for (let e = 0; e < 3; e++) { const p = tri[o+e], q = tri[o+(e+1)%3]; dir.set(p * N + q, true); }
+  }
+  for (const { p, q, c } of edges.values()) {
+    if (c !== 1) continue;
+    const [u, v] = dir.has(p * N + q) ? [p, q] : [q, p]; // u->v as in front triangle
+    idx.push(u, N + u, v, v, N + u, N + v);
+  }
+  if (!idx.length) { status('Con ese umbral no queda nada. Baja “Recortar fondo”.', 0, true); return; }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setIndex(idx.length > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
+  g.computeVertexNormals();
+  const keepRot = st.mesh ? st.mesh.rotation.y : 0;
+  if (st.mesh) { scene.remove(st.mesh); st.mesh.geometry.dispose(); }
+  st.mesh = new THREE.Mesh(g, $('vClay').getAttribute('aria-pressed') === 'true' ? matClay : matTex);
+  st.mesh.rotation.y = keepRot; st.mesh.name = 'modelo';
+  scene.add(st.mesh);
+  $('stats').style.display = 'block'; $('stats').textContent = (idx.length / 3).toLocaleString('es') + ' triángulos';
+}
+let buildT;
+function scheduleBuild(){ if (!st.grid) return; clearTimeout(buildT); buildT = setTimeout(buildMesh, 60); }
+
+/* ---------- generate ---------- */
+$('go').addEventListener('click', async () => {
+  const go = $('go'); go.disabled = true;
+  try {
+    status('Preparando…', 5);
+    await computeMaps();
+    prepareMaps(); buildMesh();
+    $('empty').hidden = true; $('viewBtns').hidden = false;
+    for (const b of ['eGlb','eObj','eStl']) $(b).disabled = false;
+    cam.position.set(0.9, 0.4, 2.6); ctl.target.set(0, 0, 0);
+    status('¡Listo! Ajusta la forma o descarga el modelo.', 100, true);
+  } catch (err) {
+    console.error(err);
+    status('No se pudo generar: ' + (err?.message || err) + '. Prueba el modo “Brillo” o revisa tu conexión.', 0, true);
+  } finally { go.disabled = false; }
+});
+
+/* ---------- view ---------- */
+const vBtns = ['vTex','vClay'];
+for (const id of vBtns) $(id).addEventListener('click', () => { for (const o of vBtns) $(o).setAttribute('aria-pressed', o === id); if (st.mesh) st.mesh.material = id === 'vClay' ? matClay : matTex; });
+$('vWire').addEventListener('click', () => { const on = !matTex.wireframe; matTex.wireframe = matClay.wireframe = on; $('vWire').setAttribute('aria-pressed', on); });
+$('vSpin').addEventListener('click', () => { spin = !spin; $('vSpin').setAttribute('aria-pressed', spin); });
+
+/* ---------- export ---------- */
+function save(blob, name){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+function exportMesh(){ const m = new THREE.Mesh(st.mesh.geometry, matTex); m.name = 'modelo'; return m; }
+$('eGlb').addEventListener('click', () => {
+  status('Creando GLB…', 50);
+  new GLTFExporter().parse(exportMesh(), r => { save(new Blob([r], { type: 'model/gltf-binary' }), 'modelo.glb'); status('GLB descargado.', 100, true); },
+    e => status('Error al exportar: ' + e.message, 0, true), { binary: true, maxTextureSize: 2048 });
+});
+$('eObj').addEventListener('click', () => { save(new Blob([new OBJExporter().parse(exportMesh())], { type: 'text/plain' }), 'modelo.obj'); status('OBJ descargado.', 100, true); });
+$('eStl').addEventListener('click', () => {
+  const m = exportMesh(); m.rotation.x = Math.PI / 2; m.scale.setScalar(50); m.updateMatrixWorld(); // Z arriba, ~100 mm
+  save(new Blob([new STLExporter().parse(m, { binary: true })], { type: 'model/stl' }), 'modelo.stl'); status('STL descargado (≈100 mm de ancho).', 100, true);
+});
+</script>
+</body>
+</html>
