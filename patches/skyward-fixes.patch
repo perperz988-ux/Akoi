@@ -1,0 +1,70 @@
+diff --git a/flight/src/core/Engine.ts b/flight/src/core/Engine.ts
+index 5cba34f..fdaf2d6 100644
+--- a/flight/src/core/Engine.ts
++++ b/flight/src/core/Engine.ts
+@@ -64,7 +64,7 @@ export class Engine {
+ 
+   private loop = (now: number) => {
+     requestAnimationFrame(this.loop);
+-    let dt = (now - this.last) / 1000; this.last = now; dt = clamp(dt, 0, 0.1);
++    let dt = (now - this.last) / 1000; this.last = now; dt = clamp(dt, 0, 0.25);
+     this.fpsAcc += dt; this.fpsN++; if (this.fpsAcc > 1) { this.fps = this.fpsN / this.fpsAcc; this.fpsAcc = 0; this.fpsN = 0; }
+     this.utcHours = (this.utcHours + dt * this.timeScale / 3600) % 24;
+     this.tick?.(dt);
+diff --git a/flight/src/sim/Flight.ts b/flight/src/sim/Flight.ts
+index ac7120c..29ed3ed 100644
+--- a/flight/src/sim/Flight.ts
++++ b/flight/src/sim/Flight.ts
+@@ -118,7 +118,7 @@ export class Flight {
+     this.placeAtSpawn();
+     const msg: Record<string, string> = {
+       gate: `Parked at gate ${this.gate?.id ?? ''}. Cold & dark: BATTERY → ${this.spec.engines.type === 'piston' ? 'MAG/START' : 'APU → ENG'} (or press ENG / Ctrl+E for auto-start), then PUSHBACK (P).`,
+-      runway: `Lined up on runway ${this.cfg.depEnd.ident}. Release parking brake (.), full throttle, rotate at ${this.spec.vr} kt.`,
++      runway: `Lined up on runway ${this.cfg.depEnd.ident}. Release the parking brake (PARK button or . key), full throttle, rotate at ${this.spec.vr} kt.`,
+       approach: `Established on final for ${this.cfg.arrEnd?.ident}. Vref ${this.spec.vref} kt — two white, two red on the PAPI.`,
+       cruise: 'Cruising on autopilot. Follow the magenta route.', air: 'Exploration flight — the world is yours.',
+     };
+@@ -424,8 +424,8 @@ export class Flight {
+     else {
+       this.ap.update(dt);
+       this.accum += dt; const h = 1 / 240; let n = 0;
+-      while (this.accum >= h && n < 40) { fm.step(h); this.accum -= h; n++; }
+-      if (n >= 40) this.accum = 0;
++      while (this.accum >= h && n < 60) { fm.step(h); this.accum -= h; n++; }
++      if (n >= 60) this.accum = 0;
+     }
+     if (!fm.st.weightOnWheels && fm.st.agl > 15) this.airborneOnce = true;
+     const d = haversine(this.lastLL.lat, this.lastLL.lon, ll.lat, ll.lon); if (d < 5000) this.distFlown += d; this.lastLL = ll;
+diff --git a/flight/src/style.css b/flight/src/style.css
+index 51d70c5..755f530 100644
+--- a/flight/src/style.css
++++ b/flight/src/style.css
+@@ -192,5 +192,6 @@ label { font-size: 12px; color: var(--dim); display: inline-flex; align-items: c
+ #rotate b { font-size: 42px; display: block; transform: rotate(90deg); }
+ @media (max-height: 520px), (max-width: 700px) {
+   .ff .btn.big[data-start] { position: fixed; right: calc(14px + var(--safe-r)); bottom: calc(12px + var(--safe-b)); width: auto; padding: 12px 22px; z-index: 5; box-shadow: 0 4px 18px rgba(0,0,0,.6); }
++  .ff { padding-bottom: 72px; }
+   .scr header { padding: 8px 14px; } .scr header h1 { font-size: 15px; }
+ }
+diff --git a/flight/src/ui/Menu.ts b/flight/src/ui/Menu.ts
+index 8ceb93d..4807a24 100644
+--- a/flight/src/ui/Menu.ts
++++ b/flight/src/ui/Menu.ts
+@@ -19,7 +19,7 @@ interface Draft { dep: Airport | null; depEnd: RunwayEnd | null; arr: Airport |
+ 
+ export class Menu {
+   root: HTMLElement; private mapv: MapView | null = null;
+-  draft: Draft = { dep: airportByIcao.get('KSFO') ?? null, depEnd: null, arr: airportByIcao.get('KLAX') ?? null, arrEnd: null, aircraft: 'a20n', livery: 'house', weather: 'few', dynamic: false, hour: 10, spawn: 'gate', fuel: 0.6, payload: 0.6 };
++  draft: Draft = { dep: airportByIcao.get('KSFO') ?? null, depEnd: null, arr: airportByIcao.get('KLAX') ?? null, arrEnd: null, aircraft: 'a20n', livery: 'house', weather: 'few', dynamic: false, hour: 10, spawn: 'runway', fuel: 0.6, payload: 0.6 };
+   constructor(parent: HTMLElement, private engine: Engine, public showcase: Showcase, private start: (cfg: FlightConfig) => void, private applySettings: () => void) {
+     this.root = document.createElement('div'); this.root.className = 'menu'; parent.appendChild(this.root);
+     this.main();
+@@ -65,7 +65,7 @@ export class Menu {
+           <h3>1 · DEPARTURE</h3><div class="picker" data-pick="dep"></div>
+           <h3>RUNWAY & START POSITION</h3>
+           <div class="row wrap"><select data-rwy="dep"></select>
+-          <select data-spawn>${[['gate', 'Gate (cold & dark, taxi)'], ['runway', 'Runway — ready for takeoff'], ['approach', 'Final approach (destination)'], ['cruise', 'Cruise (en route)']].map(([v, l]) => `<option value="${v}" ${d.spawn === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
++          <select data-spawn>${[['runway', 'Runway — ready for takeoff'], ['gate', 'Gate (cold & dark, taxi)'], ['approach', 'Final approach (destination)'], ['cruise', 'Cruise (en route)']].map(([v, l]) => `<option value="${v}" ${d.spawn === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+           <h3>2 · AIRCRAFT</h3>
+           <div class="acgrid">${AIRCRAFT.map(a => `<button class="accard ${a.id === d.aircraft ? 'on' : ''}" data-ac="${a.id}"><b>${a.name}</b><span>${a.category} · ${a.cruiseKtas} KTAS · ${a.rangeNm.toLocaleString()} NM</span></button>`).join('')}</div>
+           <div class="row wrap"><label>Livery <select data-livery>${LIVERIES.map(l => `<option value="${l.id}" ${l.id === d.livery ? 'selected' : ''}>${l.name}</option>`).join('')}</select></label>
