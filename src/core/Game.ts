@@ -34,6 +34,7 @@ import { clamp } from './MathUtil';
 import { defaultLoadout, WEAPON_ORDER, WEAPONS } from '../combat/Weapons';
 import { Cheats } from '../cheats/Cheats';
 import { Pickups } from '../world/Pickups';
+import { MenuGarage } from '../ui/MenuGarage';
 
 export type GameState = 'boot' | 'title' | 'playing';
 
@@ -55,6 +56,7 @@ export class Game {
   cheats = new Cheats(this);
   freeRoam = false;
   pickups!: Pickups;
+  garage!: MenuGarage;
   state: GameState = 'boot';
   paused = false;
   time = 0;
@@ -120,6 +122,9 @@ export class Game {
     this.events = new RandomEvents(this);
     this.pickups = new Pickups(this);
     this.touch = new TouchControls(this, ui);
+    this.garage = new MenuGarage(this.renderer, this.canvas);
+    this.garage.setCar(this.settings.menuCar, this.settings.menuPaint);
+    this.garage.resize(innerWidth, innerHeight);
     this.dynRes.enabled = this.settings.dynamicRes;
     this.setupComposer();
     this.applyResolution();
@@ -199,7 +204,7 @@ export class Game {
     this.composer?.setPixelRatio(pr); this.composer?.setSize(innerWidth, innerHeight);
     this.fx?.setScale(600 * (innerHeight / 720) * pr);
   }
-  private onResize() { this.cam.resize(innerWidth / innerHeight); this.applyResolution(); this.touch?.applyLayout(); }
+  private onResize() { this.cam.resize(innerWidth / innerHeight); this.garage?.resize(innerWidth, innerHeight); this.applyResolution(); this.touch?.applyLayout(); }
 
   /** Apply the quality preset from settings (AUTO = device recommendation). */
   applyQuality(name?: QualityName) {
@@ -387,6 +392,7 @@ export class Game {
 
   private updateTitle(dt: number) {
     this.titleT += dt;
+    if (this.garage.active) { this.garage.update(dt); this.hud.update(dt); this.perf(dt); return; }
     const a = this.titleT * 0.035 + 0.35, R = 430;
     const cx = 260, cz = -140;
     const pos = new THREE.Vector3(cx + Math.cos(a) * R, 150 + Math.sin(this.titleT * 0.13) * 20, cz + Math.sin(a) * R);
@@ -463,6 +469,7 @@ export class Game {
   }
 
   private renderFrame(dt: number) {
+    if (this.state === 'title' && this.garage.active) { this.garage.render(); return; }
     if (this.composer) this.composer.render(dt); else this.renderer.render(this.env.scene, this.cam.camera);
   }
 

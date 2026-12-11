@@ -20,6 +20,10 @@ export class Settings {
   aimAssist = true;
   forceTouch = false;
   cheatsButton = false;
+  playerName = 'PLAYER';
+  menuCar = 'vexa_gt';
+  menuPaint = 0xff6a13;
+  menuXp = 0;
 
   toJSON() { return { ...this }; }
   load(j: any) { if (j) Object.assign(this, j); }
