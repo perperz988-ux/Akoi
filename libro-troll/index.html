@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,interactive-widget=overlays-content">
 <title>Libro troll interactivo</title>
 <meta name="claude:search" content="Un libro digital que abre un PDF guardado en el dispositivo y lo muestra página a página con una animación de pasar hoja al deslizar. Sobre cada página se puede escribir texto, dibujar con lápiz, hacer manchas de tinta, aros de café y spray, y borrar o deshacer. Empieza con una portada amarilla de cómic con un monigote de palitos que saluda en un globo de diálogo, y un botón para borrar los datos guardados. Barra de herramientas negra y letras de cómic. Parecido a un flipbook o cuaderno de actividades para garabatear.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -228,7 +228,8 @@ function layout(){
   return true;
 }
 let rT=null;
-addEventListener('resize',()=>{clearTimeout(rT);rT=setTimeout(()=>{if(flip||book.hidden)return;closeText();if(layout())bg(n).then(b=>bgx.drawImage(b,0,0))},150)});
+function relayout(){clearTimeout(rT);rT=setTimeout(()=>{if(flip||book.hidden||document.activeElement===txt)return;if(layout())bg(n).then(b=>bgx.drawImage(b,0,0,cw,ch))},250)}
+addEventListener('resize',relayout);
 
 /* páginas */
 function bg(i){
@@ -396,11 +397,11 @@ function openText(e){
 function closeText(){if(!txt.hidden)txt.blur()}
 function wrap(ctx,text,max){const out=[];for(const para of text.split('\n')){let line='';for(const w of para.split(/(\s+)/)){const t=line+w;if(line&&ctx.measureText(t).width>max){out.push(line.trimEnd());line=w.trimStart()}else line=t}out.push(line)}return out}
 txt.addEventListener('blur',()=>{
-  if(txt.hidden)return;const v=txt.value;txt.hidden=true;if(!v.trim())return;
+  if(txt.hidden)return;const v=txt.value;txt.hidden=true;if(!v.trim())return relayout();
   push();const k=cw/W,px=parseFloat(txt.style.fontSize),x0=(+txt.dataset.x+4)*k,y0=(+txt.dataset.y+4)*k;
   inkx.save();inkx.globalCompositeOperation='source-over';inkx.fillStyle=txt.dataset.c;inkx.font=(px*k)+'px "Gochi Hand",cursive';inkx.textBaseline='top';
   wrap(inkx,v,(W-+txt.dataset.x-8)*k).forEach((l,i)=>inkx.fillText(l,x0,y0+(i*1.15+.08)*px*k));
-  inkx.restore();save();
+  inkx.restore();save();relayout();
 });
 txt.addEventListener('input',()=>{txt.style.height='auto';txt.style.height=txt.scrollHeight+'px'});
 txt.addEventListener('keydown',e=>{if(e.key==='Escape'){txt.value='';txt.blur()}});
