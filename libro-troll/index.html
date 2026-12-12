@@ -98,6 +98,9 @@ main{position:relative;overflow:hidden;touch-action:none}
   .nav:disabled{opacity:.25}
   #prev{left:4px}#next{right:4px}
   .nav svg{width:26px;height:26px}
+  #tbar{position:absolute;top:8px;left:50%;translate:-50% 0;z-index:10;display:flex;gap:8px}
+  #tbar button{min-height:44px;padding:0 18px;border:0;border-radius:12px;font-weight:800;font-size:16px;background:#111;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+  #tbar #tok{background:#ffd60a;color:#111}
   #toast{position:absolute;left:50%;bottom:14px;translate:-50% 0;z-index:9;background:#111;color:#ffd60a;font-weight:800;padding:10px 16px;border-radius:12px;font-size:15px;pointer-events:none;opacity:0;transition:opacity .3s;max-width:90%;text-align:center}
   #toast.on{opacity:1}
   </style>
@@ -111,6 +114,7 @@ main{position:relative;overflow:hidden;touch-action:none}
     <button class="nav" id="prev" aria-label="Página anterior"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
     <button class="nav" id="next" aria-label="Página siguiente"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
   </section>
+  <div id="tbar" hidden><button id="tcancel">Cancelar</button><button id="tok">Listo</button></div>
   <div id="toast"></div>
 </main>
 
@@ -140,7 +144,7 @@ input[type=range]{accent-color:#ffd60a;height:32px}
 <script>
 {
 const $=s=>document.querySelector(s);
-const stage=$('#stage'),start=$('#start'),book=$('#book'),page=$('#page'),under=$('#under'),cur=$('#cur'),bgC=$('#bg'),inkC=$('#ink'),shade=$('#shade'),txt=$('#txt'),bar=$('#bar'),cnt=$('#count'),range=$('#range'),toastEl=$('#toast'),statusEl=$('#status');
+const stage=$('#stage'),start=$('#start'),book=$('#book'),page=$('#page'),under=$('#under'),cur=$('#cur'),bgC=$('#bg'),inkC=$('#ink'),shade=$('#shade'),txt=$('#txt'),tbar=$('#tbar'),bar=$('#bar'),cnt=$('#count'),range=$('#range'),toastEl=$('#toast'),statusEl=$('#status');
 const bgx=bgC.getContext('2d'),inkx=inkC.getContext('2d'),ux=under.getContext('2d');
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let crop=[0,0,1,1],mode=null,pdf=null,N=0,n=1,bookId='',A=2/3,W=0,H=0,cw=0,ch=0,dpr=1;
@@ -392,19 +396,23 @@ let txtWasOpen=false;
 function openText(e){
   const r=page.getBoundingClientRect(),x=Math.max(0,Math.min(W-70,e.clientX-r.left)),y=Math.max(0,Math.min(H-30,e.clientY-r.top-14));
   Object.assign(txt.style,{left:x+'px',top:y+'px',color,fontSize:tpx()+'px',maxWidth:(W-x)+'px'});
-  txt.dataset.x=x;txt.dataset.y=y;txt.dataset.c=color;txt.value='';txt.hidden=false;txt.focus();
+  txt.dataset.x=x;txt.dataset.y=y;txt.dataset.c=color;txt.value='';txt.style.height='';txt.hidden=false;tbar.hidden=false;txt.focus();setTimeout(keepVis,350);
 }
-function closeText(){if(!txt.hidden)txt.blur()}
+function closeText(){commitText()}
+function keepVis(){page.style.translate='';if(txt.hidden)return;const vv=window.visualViewport,bot=vv?vv.offsetTop+vv.height:innerHeight,r=txt.getBoundingClientRect(),over=r.bottom+12-bot;if(over>0)page.style.translate='0 '+(-over)+'px'}
+if(window.visualViewport)visualViewport.addEventListener('resize',keepVis);
+$('#tok').onclick=()=>commitText();
+$('#tcancel').onclick=()=>{txt.value='';commitText()};
 function wrap(ctx,text,max){const out=[];for(const para of text.split('\n')){let line='';for(const w of para.split(/(\s+)/)){const t=line+w;if(line&&ctx.measureText(t).width>max){out.push(line.trimEnd());line=w.trimStart()}else line=t}out.push(line)}return out}
-txt.addEventListener('blur',()=>{
-  if(txt.hidden)return;const v=txt.value;txt.hidden=true;if(!v.trim())return relayout();
+function commitText(){
+  if(txt.hidden)return;const v=txt.value;txt.hidden=true;tbar.hidden=true;page.style.translate='';if(document.activeElement===txt)txt.blur();if(!v.trim())return relayout();
   push();const k=cw/W,px=parseFloat(txt.style.fontSize),x0=(+txt.dataset.x+4)*k,y0=(+txt.dataset.y+4)*k;
   inkx.save();inkx.globalCompositeOperation='source-over';inkx.fillStyle=txt.dataset.c;inkx.font=(px*k)+'px "Gochi Hand",cursive';inkx.textBaseline='top';
   wrap(inkx,v,(W-+txt.dataset.x-8)*k).forEach((l,i)=>inkx.fillText(l,x0,y0+(i*1.15+.08)*px*k));
   inkx.restore();save();relayout();
-});
-txt.addEventListener('input',()=>{txt.style.height='auto';txt.style.height=txt.scrollHeight+'px'});
-txt.addEventListener('keydown',e=>{if(e.key==='Escape'){txt.value='';txt.blur()}});
+}
+txt.addEventListener('input',()=>{txt.style.height='auto';txt.style.height=txt.scrollHeight+'px';keepVis()});
+txt.addEventListener('keydown',e=>{if(e.key==='Escape'){txt.value='';commitText()}});
 
 /* gestos */
 page.addEventListener('pointerdown',e=>{
@@ -419,7 +427,7 @@ page.addEventListener('pointerdown',e=>{
   push();page.setPointerCapture(e.pointerId);draw={id:e.pointerId,l:P,m:P};
   if(tool==='spray')sprayAt(P);else{stroke();dot(P)}
 });
-page.addEventListener('click',e=>{if(tool!=='text'||e.target===txt||busy||flip)return;if(txtWasOpen){txtWasOpen=false;return}openText(e)});
+page.addEventListener('click',e=>{if(tool!=='text'||e.target===txt||busy||flip)return;if(txtWasOpen){txtWasOpen=false;commitText();return}openText(e)});
 page.addEventListener('pointermove',e=>{
   if(drag&&e.pointerId===drag.id){
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y,now=performance.now();
