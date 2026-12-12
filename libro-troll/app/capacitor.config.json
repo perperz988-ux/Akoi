@@ -1,0 +1,8 @@
+{
+  "appId": "com.perperz.librotroll",
+  "appName": "Libro troll",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#ffd60a"
+  }
+}
