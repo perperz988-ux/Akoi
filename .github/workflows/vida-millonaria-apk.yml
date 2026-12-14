@@ -1,0 +1,90 @@
+name: Vida Millonaria APK
+
+on:
+  push:
+    paths:
+      - 'vida-millonaria/**'
+      - '.github/workflows/vida-millonaria-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Aceptar licencias de Android
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+      - name: Compilar el juego (un solo HTML)
+        run: |
+          npm ci
+          node vida-millonaria/build.mjs
+      - name: Preparar la app
+        working-directory: vida-millonaria/app
+        run: |
+          npm install
+          mkdir -p www
+          cp ../vida-millonaria.html www/index.html
+          npx cap add android
+          npx cap sync android
+          # Pantalla completa en horizontal y sin que se apague la pantalla
+          sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:theme="@style\/AppTheme.NoActionBarLaunch"/android:theme="@style\/AppTheme.NoActionBarLaunch" android:hardwareAccelerated="true"/' android/app/src/main/AndroidManifest.xml
+          grep -n "MainActivity" android/app/src/main/AndroidManifest.xml
+          cat > android/app/src/main/java/com/perperz/vidamillonaria/MainActivity.java <<'JAVA'
+          package com.perperz.vidamillonaria;
+
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  hideBars();
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) hideBars();
+              }
+
+              private void hideBars() {
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+              }
+          }
+          JAVA
+      - name: Compilar el APK
+        working-directory: vida-millonaria/app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../../vida-millonaria.apk
+      - name: Guardar el APK como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: vida-millonaria-apk
+          path: vida-millonaria/vida-millonaria.apk
+      - name: Publicar el APK para descargarlo
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: vida-millonaria
+          name: Vida Millonaria (APK)
+          body: App Android de Vida Millonaria. Descarga vida-millonaria.apk e instálalo.
+          make_latest: false
+          files: |
+            vida-millonaria/vida-millonaria.apk
+            vida-millonaria/vida-millonaria.html

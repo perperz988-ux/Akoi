@@ -4,7 +4,20 @@ Un simulador 3D en el navegador: eres multimillonario (empiezas con **$1.000.000
 
 ## Cómo jugarlo
 
-Abre **`vida-millonaria.html`** en el navegador del móvil o del ordenador. Es un solo archivo, funciona sin internet y no hay que instalar nada.
+- **Android (APK):** descárgalo de la página de *Releases* del repo, versión **"Vida Millonaria (APK)"**, archivo `vida-millonaria.apk`. Ábrelo en el móvil y permite "instalar apps de origen desconocido" si te lo pide. Se juega en horizontal y a pantalla completa.
+- **Navegador:** abre **`vida-millonaria.html`** en el móvil o en el ordenador. Es un solo archivo y funciona sin internet.
+
+El APK se compila solo en GitHub (`.github/workflows/vida-millonaria-apk.yml`) cada vez que cambia algo en `vida-millonaria/`.
+
+### Gráficos
+
+Hay tres niveles, que se eligen en la pantalla de inicio o en ❓:
+
+- **Ultra realista** (por defecto en ordenador): cielo físico con atmósfera real, reflejos del cielo en coches, cristales y edificios, océano con olas y reflejos de la ciudad, oclusión ambiental (sombras de contacto), brillo de luces de noche, antialiasing y sombras de 4096 px.
+- **Alta** (por defecto en móvil): todo lo anterior salvo el océano con reflejos y la oclusión ambiental.
+- **Normal**: para móviles más lentos.
+
+### Controles
 
 - **Ordenador:** WASD o flechas para moverte, Shift para correr, arrastra con el ratón para girar la cámara, rueda = zoom, **E** para interactuar, **F** para subir o bajar del coche, Espacio = freno de mano.
 - **Móvil:** joystick a la izquierda, arrastra la pantalla para girar la cámara, ✋ para interactuar, 🚗 para subir o bajar del coche, ⚡ para correr y 🛑 para frenar.
@@ -25,7 +38,7 @@ La partida se guarda sola en el navegador.
 
 ## Notas
 
-- Todos los modelos (personas, coches, edificios, monumentos) se generan con código en tu dispositivo. No hay descargas de modelos externos.
+- Todos los modelos (personas, coches, edificios, monumentos) se generan con código en tu dispositivo. No hay descargas de modelos externos, así que el estilo es realista pero no fotográfico.
 - Las marcas de coches son inventadas (inspiradas en superdeportivos reales) para no usar marcas registradas.
 - Las ciudades miden más de 1,2 km × 1,2 km y todo está a escala real en metros. No son copias exactas de cada ciudad: se generan según la región del país.
 

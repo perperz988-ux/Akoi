@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { COUNTRIES, byCode, LANDMARK, COAST, MOUNTAIN, REGION_STYLE, VEHICLES, OUTFITS, ACCESSORIES, HAIR, SKIN, propertiesFor, ARTISTS } from './data.js';
 import { makeHuman, animateHuman, dressHuman, makeVehicle, makeTrafficCar, LANDMARKS, makeShop, makeHouse, makePenthouse, makeStadium, makeJet, makeLabel } from './models.js';
+import { QUALITIES, getQuality, setQuality, makeSky, makeIbl, makeSea, makePost } from './graphics.js';
 import { audioCtx, startMusic, stopMusic, engineSound, cash, whoosh } from './audio.js';
 
 const $ = (s) => document.querySelector(s);
@@ -31,35 +32,29 @@ function spend(n) {
 // ------------------------------------------------------------------ render
 const canvas = $('#game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+const QK = getQuality(), Q = QUALITIES[QK];
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, Q.pr));
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 9000);
 const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const roomEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environment = roomEnv;
 scene.environmentIntensity = 0.6;
 
 const sun = new THREE.DirectionalLight(0xfff1da, 3);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(Q.shadow, Q.shadow);
 Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 1, far: 1600 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.6;
 scene.add(sun, sun.target);
 const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x8a7a60, 0.9); scene.add(hemi);
 
-const skyU = { top: { value: new THREE.Color(0x3d7fd1) }, bottom: { value: new THREE.Color(0xcfe3f2) }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, night: { value: 0 } };
-const sky = new THREE.Mesh(new THREE.SphereGeometry(8000, 32, 16), new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyU,
-  vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);} ',
-  fragmentShader: `uniform vec3 top; uniform vec3 bottom; uniform vec3 sunDir; uniform float night; varying vec3 vP;
-    float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,45.164)))*43758.5453); }
-    void main(){ float t = clamp(vP.y*1.6+0.1,0.0,1.0); vec3 c = mix(bottom, top, t);
-      float s = max(dot(vP, sunDir),0.0); c += vec3(1.0,0.85,0.6)*pow(s,400.0)*4.0 + vec3(1.0,0.7,0.4)*pow(s,8.0)*0.25*(1.0-night);
-      vec3 q = floor(vP*400.0); float st = step(0.9975, h(q)) * night * step(0.05, vP.y); c += vec3(st);
-      gl_FragColor = vec4(c,1.0); }`,
-}));
-scene.add(sky);
+const skyObj = makeSky(scene);
+const ibl = makeIbl(renderer, scene, skyObj, roomEnv);
+const sunDir = new THREE.Vector3(0, 1, 0);
+let post = makePost(renderer, scene, camera, QK);
 scene.fog = new THREE.Fog(0xcfe3f2, 400, 4200);
 
 // Material de edificios con ventanas generadas por shader (se iluminan de noche).
@@ -84,7 +79,7 @@ function buildingMaterial() {
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.85, win);')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float rnd = fract(sin(dot(floor(vec3(uu/3.2, vBW.y/3.6, vBN.x*3.0+vBN.z*7.0)), vec3(12.9898,78.233,37.719)))*43758.5453);
-        totalEmissiveRadiance += win * mix(0.55, step(0.45, rnd), aa) * uNight * mix(vec3(1.0,0.82,0.5), vec3(0.75,0.85,1.0), step(0.8,rnd)) * 1.6;`);
+        totalEmissiveRadiance += win * mix(0.07, step(0.55, rnd), aa) * uNight * mix(vec3(1.0,0.8,0.5), vec3(0.75,0.85,1.0), step(0.85,rnd)) * 1.25;`);
   };
   return m;
 }
@@ -100,16 +95,21 @@ function rng(seed) {
 }
 
 function groundTexture(style) {
-  const c = document.createElement('canvas'); c.width = c.height = 512;
-  const x = c.getContext('2d'); const k = 512 / T;
-  x.fillStyle = '#2d2f33'; x.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 2500; i++) { x.fillStyle = `rgba(255,255,255,${Math.random() * 0.03})`; x.fillRect(Math.random() * 512, Math.random() * 512, 2, 2); }
-  x.fillStyle = '#b9b6ae'; x.fillRect(8 * k, 8 * k, 70 * k, 70 * k);
-  x.fillStyle = style === 'europe' ? '#c9bfae' : '#c6c3bb'; x.fillRect(11 * k, 11 * k, 64 * k, 64 * k);
+  const c = document.createElement('canvas'); c.width = c.height = 1024;
+  const x = c.getContext('2d'); const k = 1024 / T;
+  x.fillStyle = '#2d2f33'; x.fillRect(0, 0, 1024, 1024);
+  for (let i = 0; i < 26000; i++) { const v = Math.random(); x.fillStyle = v < 0.5 ? `rgba(255,255,255,${v * 0.06})` : `rgba(0,0,0,${(v - 0.5) * 0.12})`; x.fillRect(Math.random() * 1024, Math.random() * 1024, 2, 2); }
+  for (let i = 0; i < 40; i++) { x.fillStyle = 'rgba(0,0,0,0.06)'; x.beginPath(); x.ellipse(Math.random() * 1024, Math.random() * 1024, 10 + Math.random() * 40, 6 + Math.random() * 20, Math.random() * 3, 0, 7); x.fill(); }
+  x.fillStyle = '#bdb9b0'; x.fillRect(8 * k, 8 * k, 70 * k, 70 * k);
+  x.fillStyle = '#8f8c86'; x.fillRect(8 * k, 8 * k, 70 * k, 0.3 * k); x.fillRect(8 * k, 77.7 * k, 70 * k, 0.3 * k); x.fillRect(8 * k, 8 * k, 0.3 * k, 70 * k); x.fillRect(77.7 * k, 8 * k, 0.3 * k, 70 * k);
+  x.fillStyle = style === 'europe' ? '#cdbfa8' : '#d3cbbd'; x.fillRect(11 * k, 11 * k, 64 * k, 64 * k);
+  x.strokeStyle = 'rgba(60,50,40,0.13)'; x.lineWidth = 1.5;
+  for (let i = 11; i <= 75; i += 1.5) { x.beginPath(); x.moveTo(i * k, 11 * k); x.lineTo(i * k, 75 * k); x.moveTo(11 * k, i * k); x.lineTo(75 * k, i * k); x.stroke(); }
+  for (let i = 0; i < 9000; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '0,0,0'},${Math.random() * 0.05})`; x.fillRect(11 * k + Math.random() * 64 * k, 11 * k + Math.random() * 64 * k, 3, 3); }
   x.strokeStyle = 'rgba(0,0,0,0.12)'; x.lineWidth = 1;
   for (let i = 8; i <= 78; i += 2) { x.beginPath(); x.moveTo(i * k, 8 * k); x.lineTo(i * k, 11 * k); x.moveTo(i * k, 75 * k); x.lineTo(i * k, 78 * k); x.moveTo(8 * k, i * k); x.lineTo(11 * k, i * k); x.moveTo(75 * k, i * k); x.lineTo(78 * k, i * k); x.stroke(); }
   x.fillStyle = '#e8e2c0';
-  for (let i = 12; i < 74; i += 6) { x.fillRect(i * k, -1, 3 * k, 0.3 * k + 1); x.fillRect(-1, i * k, 0.3 * k + 1, 3 * k); x.fillRect(i * k, 512 - 0.3 * k, 3 * k, 2); x.fillRect(512 - 0.3 * k, i * k, 2, 3 * k); }
+  for (let i = 12; i < 74; i += 6) { x.fillRect(i * k, -1, 3 * k, 0.3 * k + 1); x.fillRect(-1, i * k, 0.3 * k + 1, 3 * k); x.fillRect(i * k, 1024 - 0.3 * k, 3 * k, 2); x.fillRect(1024 - 0.3 * k, i * k, 2, 3 * k); }
   x.fillStyle = '#f4f4f4';
   for (const o of [[1, 8], [79, 8]]) for (let i = 0; i < 6; i++) {
     x.fillRect((8 + i * 1.2) * k, (o[0] + 0.5) * k, 0.6 * k, 5 * k); x.fillRect((72 + i * 1.2) * k, (o[0] + 0.5) * k, 0.6 * k, 5 * k);
@@ -167,8 +167,6 @@ function buildCity(code) {
   const coast = COAST.has(code);
 
   // cielo y luz según región
-  skyU.top.value.setHex(style.sky).multiplyScalar(0.55);
-  skyU.bottom.value.setHex(0xdce9f2);
 
   // suelo
   const gt = groundTexture(C.region); gt.repeat.set(N, N);
@@ -179,8 +177,7 @@ function buildCity(code) {
   const land = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), new THREE.MeshStandardMaterial({ color: style.ground, roughness: 1 }));
   land.rotation.x = -Math.PI / 2; land.receiveShadow = true; W.group.add(land);
   if (coast) {
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(14000, 6000), new THREE.MeshStandardMaterial({ color: 0x1f6f9a, roughness: 0.08, metalness: 0.35 }));
-    sea.rotation.x = -Math.PI / 2; sea.position.set(0, 0.06, -half - 130 - 3000); W.group.add(sea); W.sea = sea;
+    const sea = makeSea(QK, 14000, 6000, sunDir); sea.position.set(0, 0.06, -half - 130 - 3000); W.group.add(sea); W.sea = sea;
     const beach = new THREE.Mesh(new THREE.PlaneGeometry(14000, 110), new THREE.MeshStandardMaterial({ color: 0xe8d6a8, roughness: 1 }));
     beach.rotation.x = -Math.PI / 2; beach.position.set(0, 0.04, -half - 75); beach.receiveShadow = true; W.group.add(beach);
   }
@@ -206,7 +203,7 @@ function buildCity(code) {
     const outside = r > 100;
     lmPos = outside ? new THREE.Vector3(half + 330, 0, 0) : new THREE.Vector3(-half + Math.round(N * 0.72) * T, 0, -half + Math.round(N * 0.28) * T);
     lmClear = outside ? 0 : Math.max(95, r + 55);
-    lm.group.position.copy(lmPos); W.group.add(lm.group); W.lmGroup = lm.group;
+    lm.group.position.copy(lmPos); W.group.add(lm.group); W.lmGroup = lm.group; W.lmNight = lm.nightMat || null;
     W.landmark = { key: lmKey, name: LANDMARK_NAME[lmKey], pos: lmPos, height: lm.height, r };
     if (lm.footprint) addCollider(lmPos.x, lmPos.z, lm.footprint, lm.footprint);
     if (lm.legs) for (const [x, z] of lm.legs) addCollider(lmPos.x + x, lmPos.z + z, 7, 7);
@@ -406,7 +403,7 @@ function placeNpcNear(n, cx, cz) {
 }
 function spawnNpcs() {
   W.npcs = [];
-  const count = matchMedia('(pointer: coarse)').matches ? 34 : 55;
+  const count = Q.npcs;
   for (let i = 0; i < count; i++) {
     const mesh = randomPerson(); scene.add(mesh);
     const n = { mesh, speed: 1.1 + Math.random() * 0.6, talk: 0, mode: 'walk' };
@@ -424,7 +421,8 @@ function updateNpcs(dt) {
     if (n.mode === 'dance') { animateHuman(m, dt, 0, 'dance'); continue; }
     const dx = m.position.x - p.x, dz = m.position.z - p.z, d = Math.hypot(dx, dz);
     if (d > 230) { placeNpcNear(n, p.x, p.z); continue; }
-    m.visible = d < 200;
+    m.visible = d < Q.npcDist;
+    m.userData.face.visible = d < 18;
     // esquivar coche del jugador
     if (carSpeed > 2 && d < 5) { m.position.x += (dx / d) * dt * 8; m.position.z += (dz / d) * dt * 8; animateHuman(m, dt, 6); continue; }
     // quedarse mirando al jugador si está cerca y va de lujo
@@ -457,7 +455,7 @@ function updateNpcs(dt) {
 const TRAFFIC_COLORS = [0xffffff, 0x111111, 0x9aa0a6, 0x1f3f7a, 0x7a1111, 0xe0e0e0, 0x2b4a2b, 0xd8c05a];
 function spawnTraffic(R) {
   W.traffic = [];
-  const n = matchMedia('(pointer: coarse)').matches ? 16 : 26;
+  const n = Q.traffic;
   for (let i = 0; i < n; i++) {
     const mesh = makeTrafficCar(TRAFFIC_COLORS[Math.floor(R() * TRAFFIC_COLORS.length)]);
     W.group.add(mesh);
@@ -625,7 +623,7 @@ function clearOwnedCars() { for (const c of ownedCars) { c.removeFromParent(); d
 let shake = 0;
 const camTarget = new THREE.Vector3();
 function updateCamera(dt) {
-  if (player.mode === 'tour' || player.mode === 'travel' || player.mode === 'concert' || player.mode === 'title') return;
+  if (player.mode !== 'walk' && player.mode !== 'drive' && player.mode !== 'penthouse') return;
   let focus, back;
   if (player.mode === 'drive') {
     const c = player.car;
@@ -659,20 +657,20 @@ function updateSky(dt) {
   const dir = new THREE.Vector3(Math.cos(ang) * 0.6, Math.sin(ang), 0.45).normalize();
   const day = THREE.MathUtils.smoothstep(dir.y, -0.08, 0.25);
   const dusk = THREE.MathUtils.smoothstep(dir.y, -0.1, 0.05) * (1 - THREE.MathUtils.smoothstep(dir.y, 0.05, 0.3));
-  skyU.sunDir.value.copy(dir); skyU.night.value = 1 - day;
-  const base = new THREE.Color(W ? W.style.sky : 0x8fbde6);
-  skyU.top.value.copy(base).multiplyScalar(0.55 * day + 0.02);
-  skyU.bottom.value.setRGB(0.86, 0.91, 0.95).multiplyScalar(day * 0.95 + 0.04).lerp(new THREE.Color(1, 0.55, 0.3), dusk * 0.6);
-  scene.fog.color.copy(skyU.bottom.value);
-  sun.intensity = 3.2 * day; sun.color.setRGB(1, 0.9 - dusk * 0.25, 0.8 - dusk * 0.4);
-  hemi.intensity = 0.25 + 0.75 * day;
-  scene.environmentIntensity = 0.15 + 0.5 * day;
+  sunDir.copy(dir);
+  skyObj.update(camera.position, dir, 1 - day);
+  ibl.update(dir, Q.ibl, performance.now());
+  scene.fog.color.setRGB(0.6, 0.7, 0.82).multiplyScalar(day * 0.9 + 0.03).lerp(new THREE.Color(0.95, 0.6, 0.4), dusk * 0.55);
+  sun.intensity = 3.0 * day; sun.color.setRGB(1, 0.92 - dusk * 0.3, 0.84 - dusk * 0.45);
+  hemi.intensity = (Q.ibl ? 0.08 : 0.25) + (Q.ibl ? 0.15 : 0.75) * day;
+  scene.environmentIntensity = Q.ibl ? 0.2 + 0.4 * day : 0.15 + 0.5 * day;
+  if (W && W.sea && W.sea.userData.update) W.sea.userData.update(dt, dir, 1 - day);
   nightU.value = 1 - day;
   if (W && W.lampHeads) W.lampHeads.material.emissiveIntensity = (1 - day) * 3;
+  if (W && W.lmNight) W.lmNight.emissiveIntensity = (1 - day) * 2.2;
   const c = player.mode === 'drive' ? player.car.position : player.pos;
   sun.target.position.set(c.x, c.y, c.z);
   sun.position.set(c.x + dir.x * 600, c.y + Math.max(0.15, dir.y) * 600, c.z + dir.z * 600);
-  sky.position.copy(camera.position);
   const ch = Math.max(0, camera.position.y);
   scene.fog.near = 400 + ch * 3; scene.fog.far = 4200 + ch * 7;
   $('#bNight').textContent = day > 0.5 ? '🌙' : '☀️';
@@ -1072,6 +1070,8 @@ $('#bHelp').onclick = () => openMenu('❓ Cómo jugar', 'Eres multimillonario. �
   <p>En la plaza central de cada ciudad tienes: 🛍️ centro comercial, 🏎️ concesionario (superdeportivos, motos, Fórmula 1), 🏠 inmobiliaria, 🚁 tours, 🎤 conciertos y ✈️ jet privado.</p>
   <p>En <b>Dubái</b> puedes comprar un penthouse en el <b>Burj Khalifa</b> (a escala real: 828 m) y vivir allí. Cada vez que vuelvas a Dubái aparecerás en tu casa del piso 148.</p>
   <p>Ganas dinero solo: tus inversiones te pagan cada pocos segundos. Todo se guarda automáticamente.</p></div>`;
+  const qr = document.createElement('div'); qr.className = 'row'; b.appendChild(qr); qualityButtons(qr);
+  b.insertAdjacentHTML('beforeend', '<p class="hint">"Ultra realista" usa sombras, reflejos y luz de máxima calidad. Si tu móvil va lento, elige Alta o Normal.</p>');
   const r = document.createElement('button'); r.className = 'danger'; r.textContent = 'Borrar partida y empezar de cero';
   r.onclick = () => { if (confirm('¿Seguro? Se borra todo.')) { localStorage.removeItem(SAVE_KEY); location.reload(); } };
   b.appendChild(r);
@@ -1107,6 +1107,7 @@ let last = performance.now(), incomeT = 0, saveT = 0, mmT = 0;
 function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  if (post) post.setSize(w, h);
 }
 addEventListener('resize', resize); resize();
 
@@ -1137,11 +1138,11 @@ function loop(now) {
   if (incomeT > 10) { incomeT = 0; S.money += 250000; hud(); const f = $('#income'); f.classList.remove('pop'); void f.offsetWidth; f.classList.add('pop'); }
   if ((saveT += dt) > 15) { saveT = 0; save(); }
   if ((mmT += dt) > 0.1) { mmT = 0; drawMinimap(); }
-  renderer.render(scene, camera);
+  if (post) post.render(nightU.value); else renderer.render(scene, camera);
 }
 requestAnimationFrame(loop);
 let frames = 0; setInterval(() => { window.__fps = frames; frames = 0; }, 1000);
-window.__vm = { player, get S() { return S; }, get W() { return W; }, ownedCars, travelTo, goPenthouse, startConcert, startTour, toggleCar, bringCar, ARTISTS };
+window.__vm = { photo(x, y, z, lx, ly, lz) { player.mode = 'photo'; camera.position.set(x, y, z); camera.lookAt(lx, ly, lz); }, player, get S() { return S; }, get W() { return W; }, ownedCars, travelTo, goPenthouse, startConcert, startTour, toggleCar, bringCar, ARTISTS };
 
 // ------------------------------------------------------------------ inicio
 function start(state) {
@@ -1158,7 +1159,17 @@ function start(state) {
   hud(); uiMode();
   toast(`Bienvenido a ${byCode(S.country).city}. Tienes ${fmt(S.money)} 💰`);
 }
+function qualityButtons(el) {
+  el.innerHTML = '';
+  for (const [k, v] of Object.entries(QUALITIES)) {
+    const b = document.createElement('button'); b.textContent = (k === 'ultra' ? '💎 ' : '🎮 ') + 'Gráficos: ' + v.name;
+    if (k === QK) b.classList.add('on');
+    b.onclick = () => { if (k === QK) return; setQuality(k); if (S && $('#title').classList.contains('show') === false) save(); location.reload(); };
+    el.appendChild(b);
+  }
+}
 (function title() {
+  qualityButtons($('#quality'));
   const saved = load();
   let female = false, skin = SKIN[0];
   const sk = $('#skins');

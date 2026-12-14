@@ -13,53 +13,91 @@ function mesh(geo, mat, x = 0, y = 0, z = 0, parent) {
 
 // ---------------------------------------------------------------- personas
 const G = {
-  torso: new THREE.CapsuleGeometry(0.19, 0.38, 4, 10),
-  limb: new THREE.CapsuleGeometry(0.075, 0.5, 4, 8),
-  arm: new THREE.CapsuleGeometry(0.058, 0.46, 4, 8),
-  head: new THREE.SphereGeometry(0.115, 16, 12),
-  hair: new THREE.SphereGeometry(0.122, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
-  longHair: new THREE.CapsuleGeometry(0.11, 0.18, 4, 10),
-  hand: new THREE.SphereGeometry(0.05, 8, 6),
-  shoe: box(0.12, 0.08, 0.26),
-  neck: new THREE.CylinderGeometry(0.05, 0.06, 0.1, 8),
-  eye: new THREE.SphereGeometry(0.016, 6, 4),
-  skirt: new THREE.ConeGeometry(0.36, 0.9, 16, 1, true),
+  pelvis: new THREE.CapsuleGeometry(0.15, 0.08, 6, 14),
+  chest: new THREE.CapsuleGeometry(0.17, 0.26, 6, 16),
+  thigh: new THREE.CapsuleGeometry(0.08, 0.36, 6, 12),
+  shin: new THREE.CapsuleGeometry(0.062, 0.36, 6, 12),
+  upperArm: new THREE.CapsuleGeometry(0.056, 0.22, 6, 10),
+  foreArm: new THREE.CapsuleGeometry(0.047, 0.21, 6, 10),
+  head: new THREE.SphereGeometry(0.112, 28, 22),
+  jaw: new THREE.SphereGeometry(0.085, 20, 14),
+  nose: new THREE.ConeGeometry(0.018, 0.05, 8),
+  ear: new THREE.SphereGeometry(0.024, 10, 8),
+  brow: new THREE.CapsuleGeometry(0.008, 0.032, 3, 6),
+  lip: new THREE.CapsuleGeometry(0.009, 0.03, 3, 8),
+  hairShort: new THREE.SphereGeometry(0.12, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.52),
+  hairLong: new THREE.CapsuleGeometry(0.105, 0.2, 6, 16),
+  bun: new THREE.SphereGeometry(0.06, 14, 10),
+  hand: new THREE.SphereGeometry(0.045, 12, 10),
+  shoe: new THREE.CapsuleGeometry(0.055, 0.16, 6, 10),
+  neck: new THREE.CylinderGeometry(0.048, 0.056, 0.12, 14),
+  eye: new THREE.SphereGeometry(0.017, 12, 10),
+  iris: new THREE.SphereGeometry(0.009, 8, 6),
+  skirt: new THREE.CylinderGeometry(0.2, 0.38, 0.9, 24, 1, true),
+  collar: new THREE.TorusGeometry(0.07, 0.016, 6, 16),
 };
-const eyeMat = M(0x111111);
+G.shoe.rotateX(Math.PI / 2);
+const eyeMat = new THREE.MeshPhysicalMaterial({ color: 0xf4f2ee, roughness: 0.15, clearcoat: 1 });
+const irisMat = new THREE.MeshStandardMaterial({ color: 0x2a1a0c, roughness: 0.2 });
 for (const g of Object.values(G)) g.userData.shared = true;
-eyeMat.userData.shared = true;
+eyeMat.userData.shared = true; irisMat.userData.shared = true;
+
+const skinMat = (c) => new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.55, sheen: 0.4, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xffd0b8) });
+const clothMat = (c) => new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.82, sheen: 0.6, sheenRoughness: 0.8, sheenColor: new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.3) });
 
 export function makeHuman({ skin, shirt, pants, shoes = 0x222222, hair, female = false, scale = 1 }) {
   const g = new THREE.Group();
-  const mats = { skin: M(skin, { roughness: 0.75 }), shirt: M(shirt), pants: M(pants), shoes: M(shoes, { roughness: 0.4 }), hair: M(hair, { roughness: 0.9 }) };
+  const mats = { skin: skinMat(skin), shirt: clothMat(shirt), pants: clothMat(pants), shoes: M(shoes, { roughness: 0.35 }), hair: new THREE.MeshPhysicalMaterial({ color: hair, roughness: 0.6, sheen: 1, sheenColor: new THREE.Color(hair).lerp(new THREE.Color(0xffffff), 0.25) }) };
+  const lipMat = M(new THREE.Color(skin).multiplyScalar(0.75).lerp(new THREE.Color(0xb05050), 0.35).getHex(), { roughness: 0.4 });
   const body = new THREE.Group(); g.add(body);
-  const legs = [];
+  const hipW = female ? 0.1 : 0.095;
+  mesh(G.pelvis, mats.pants, 0, 0.98, 0, body).scale.set(female ? 1.15 : 1.05, 1, 0.75);
+  const legs = [], knees = [];
   for (const s of [-1, 1]) {
-    const hip = new THREE.Group(); hip.position.set(0.1 * s, 0.93, 0); body.add(hip);
-    mesh(G.limb, mats.pants, 0, -0.38, 0, hip);
-    mesh(G.shoe, mats.shoes, 0, -0.88, 0.05, hip);
-    legs.push(hip);
+    const hip = new THREE.Group(); hip.position.set(hipW * s, 0.95, 0); body.add(hip);
+    mesh(G.thigh, mats.pants, 0, -0.22, 0, hip);
+    const knee = new THREE.Group(); knee.position.y = -0.47; hip.add(knee);
+    mesh(G.shin, mats.pants, 0, -0.2, 0, knee);
+    mesh(G.shoe, mats.shoes, 0, -0.43, 0.04, knee);
+    legs.push(hip); knees.push(knee);
   }
-  const torso = mesh(G.torso, mats.shirt, 0, 1.27, 0, body);
-  torso.scale.set(female ? 0.95 : 1.12, 1, 0.68);
-  const arms = [];
+  const torso = mesh(G.chest, mats.shirt, 0, 1.3, 0, body);
+  torso.scale.set(female ? 0.92 : 1.12, 1, 0.66);
+  if (female) for (const s of [-1, 1]) mesh(new THREE.SphereGeometry(0.06, 14, 10), mats.shirt, 0.065 * s, 1.36, 0.085, body);
+  mesh(G.collar, mats.shirt, 0, 1.53, 0, body).rotation.x = Math.PI / 2;
+  const arms = [], elbows = [];
   for (const s of [-1, 1]) {
-    const sh = new THREE.Group(); sh.position.set((female ? 0.24 : 0.28) * s, 1.5, 0); body.add(sh);
-    mesh(G.arm, mats.shirt, 0, -0.27, 0, sh);
-    mesh(G.hand, mats.skin, 0, -0.56, 0, sh);
-    arms.push(sh);
+    const sh = new THREE.Group(); sh.position.set((female ? 0.2 : 0.235) * s, 1.48, 0); body.add(sh);
+    mesh(new THREE.SphereGeometry(0.062, 14, 10), mats.shirt, 0, -0.01, 0, sh);
+    mesh(G.upperArm, mats.shirt, 0, -0.15, 0, sh);
+    const el = new THREE.Group(); el.position.y = -0.3; sh.add(el);
+    mesh(G.foreArm, mats.shirt, 0, -0.13, 0, el);
+    const hand = mesh(G.hand, mats.skin, 0, -0.29, 0.005, el); hand.scale.set(0.75, 1.15, 0.5);
+    arms.push(sh); elbows.push(el);
   }
   mesh(G.neck, mats.skin, 0, 1.6, 0, body);
-  const head = new THREE.Group(); head.position.y = 1.74; body.add(head);
-  mesh(G.head, mats.skin, 0, 0, 0, head).scale.set(0.92, 1.08, 1);
-  mesh(G.hair, mats.hair, 0, 0.02, -0.01, head);
-  if (female) mesh(G.longHair, mats.hair, 0, -0.12, -0.07, head);
-  for (const s of [-1, 1]) mesh(G.eye, eyeMat, 0.04 * s, 0.02, 0.105, head);
-  const skirt = mesh(G.skirt, mats.pants, 0, 0.78, 0, body);
+  const head = new THREE.Group(); head.position.y = 1.735; body.add(head);
+  mesh(G.head, mats.skin, 0, 0.015, -0.005, head).scale.set(0.9, 1.05, 1);
+  mesh(G.jaw, mats.skin, 0, -0.04, 0.02, head).scale.set(female ? 0.92 : 1.02, 0.95, 0.95);
+  const face = new THREE.Group(); head.add(face);
+  const nose = mesh(G.nose, mats.skin, 0, -0.005, 0.108, face); nose.rotation.x = 0.35;
+  for (const s of [-1, 1]) {
+    mesh(G.ear, mats.skin, 0.1 * s, 0, 0, face).scale.set(0.5, 1, 0.8);
+    mesh(G.eye, eyeMat, 0.036 * s, 0.022, 0.088, face);
+    mesh(G.iris, irisMat, 0.036 * s, 0.022, 0.103, face);
+    const br = mesh(G.brow, mats.hair, 0.037 * s, 0.05, 0.1, face); br.rotation.z = Math.PI / 2 + 0.15 * s;
+  }
+  const lip = mesh(G.lip, lipMat, 0, -0.05, 0.1, face); lip.rotation.z = Math.PI / 2;
+  const style = female ? (Math.random() < 0.3 ? 'bun' : 'long') : (Math.random() < 0.15 ? 'bald' : 'short');
+  if (style !== 'bald') { const hc = mesh(G.hairShort, mats.hair, 0, 0.03, -0.012, head); hc.scale.set(0.97, 1, 1.03); hc.rotation.x = -0.42; }
+  if (style === 'long') mesh(G.hairLong, mats.hair, 0, -0.1, -0.075, head).scale.set(1.0, 1, 0.55);
+  if (style === 'bun') mesh(G.bun, mats.hair, 0, 0.09, -0.09, head);
+  const skirt = mesh(G.skirt, mats.pants, 0, 0.62, 0, body);
   skirt.visible = false;
-  g.scale.setScalar(scale);
+  face.traverse((o) => { o.castShadow = false; o.receiveShadow = false; });
+  g.scale.setScalar(scale * (female ? 0.95 : 1.02));
   const acc = new THREE.Group(); head.add(acc);
-  g.userData = { legs, arms, body, head, mats, skirt, torso, acc, phase: Math.random() * 6, accItems: {} };
+  g.userData = { face, legs, knees, arms, elbows, body, head, mats, skirt, torso, acc, phase: Math.random() * 6, accItems: {} };
   return g;
 }
 
@@ -68,24 +106,29 @@ export function animateHuman(h, dt, speed, mode = 'walk') {
   if (mode === 'dance') {
     u.phase += dt * 7;
     const s = Math.sin(u.phase);
-    u.body.position.y = Math.abs(s) * 0.12;
+    u.body.position.y = Math.abs(s) * 0.08 - 0.03;
     u.arms[0].rotation.set(Math.PI * 0.85 + s * 0.3, 0, -0.3);
     u.arms[1].rotation.set(Math.PI * 0.85 - s * 0.3, 0, 0.3);
-    u.legs[0].rotation.x = s * 0.2; u.legs[1].rotation.x = -s * 0.2;
-    return;
-  }
-  if (mode === 'sit') {
-    u.legs[0].rotation.x = u.legs[1].rotation.x = -1.4;
-    u.arms[0].rotation.set(-0.9, 0, 0); u.arms[1].rotation.set(-0.9, 0, 0);
-    u.body.position.y = 0;
+    u.elbows[0].rotation.x = u.elbows[1].rotation.x = -0.5 - Math.abs(s) * 0.4;
+    u.legs[0].rotation.x = s * 0.2 - 0.2; u.legs[1].rotation.x = -s * 0.2 - 0.2;
+    u.knees[0].rotation.x = u.knees[1].rotation.x = 0.4 + Math.abs(s) * 0.3;
+    u.head.rotation.x = Math.sin(u.phase * 2) * 0.12;
     return;
   }
   const amp = Math.min(1, speed / 4);
   u.phase += dt * (3 + speed * 1.3);
-  const s = Math.sin(u.phase);
-  u.legs[0].rotation.x = s * 0.7 * amp; u.legs[1].rotation.x = -s * 0.7 * amp;
-  u.arms[0].rotation.set(-s * 0.6 * amp, 0, 0.06); u.arms[1].rotation.set(s * 0.6 * amp, 0, -0.06);
-  u.body.position.y = Math.abs(Math.cos(u.phase)) * 0.05 * amp;
+  const s = Math.sin(u.phase), c = Math.cos(u.phase);
+  u.legs[0].rotation.x = s * 0.6 * amp; u.legs[1].rotation.x = -s * 0.6 * amp;
+  u.knees[0].rotation.x = Math.max(0, -c) * 1.0 * amp + 0.03;
+  u.knees[1].rotation.x = Math.max(0, c) * 1.0 * amp + 0.03;
+  u.arms[0].rotation.set(-s * 0.5 * amp, 0, 0.07); u.arms[1].rotation.set(s * 0.5 * amp, 0, -0.07);
+  u.elbows[0].rotation.x = -0.15 - Math.max(0, s) * 0.5 * amp;
+  u.elbows[1].rotation.x = -0.15 - Math.max(0, -s) * 0.5 * amp;
+  u.body.position.y = Math.abs(c) * 0.04 * amp - 0.02 * amp;
+  u.body.rotation.y = s * 0.08 * amp;
+  u.head.rotation.x = 0;
+  // respiración
+  u.torso.scale.y = 1 + Math.sin(performance.now() / 700 + u.phase) * 0.012 * (1 - amp);
 }
 
 const gold = () => M(0xd4af37, { metalness: 1, roughness: 0.25 });
@@ -98,8 +141,8 @@ export function dressHuman(h, outfit, acc) {
   for (const k of Object.keys(u.accItems)) { u.accItems[k].removeFromParent(); }
   u.accItems = {};
   const add = (k, obj, parent) => { parent.add(obj); u.accItems[k] = obj; };
-  if (outfit.tie) add('tie', mesh(box(0.06, 0.3, 0.02), M(outfit.tie), 0, 1.38, 0.13), u.body);
-  if (outfit.stripe) add('stripe', mesh(box(0.44, 0.05, 0.3), M(outfit.stripe), 0, 1.32, 0), u.body);
+  if (outfit.tie) add('tie', mesh(box(0.05, 0.3, 0.02), M(outfit.tie, { roughness: 0.35 }), 0, 1.36, 0.125), u.body);
+  if (outfit.stripe) add('stripe', mesh(box(0.42, 0.045, 0.26), M(outfit.stripe), 0, 1.3, 0), u.body);
   if (acc.glasses) {
     const g = new THREE.Group();
     for (const s of [-1, 1]) mesh(box(0.07, 0.04, 0.02), M(0x050505, { metalness: 0.8, roughness: 0.1 }), 0.042 * s, 0.025, 0.112, g);
@@ -111,7 +154,7 @@ export function dressHuman(h, outfit, acc) {
     c.rotation.x = Math.PI / 2 - 0.5; c.scale.set(1, 1.2, 1);
     add('chain', c, u.body);
   }
-  if (acc.watch) add('watch', mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.06, 12), M(0xe8e8f0, { metalness: 1, roughness: 0.1, emissive: 0x334466, emissiveIntensity: 0.4 }), 0, -0.46, 0), u.arms[0]);
+  if (acc.watch) add('watch', mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.06, 12), M(0xe8e8f0, { metalness: 1, roughness: 0.1, emissive: 0x334466, emissiveIntensity: 0.4 }), 0, -0.22, 0), u.elbows[0]);
   if (acc.cap) {
     const g = new THREE.Group();
     mesh(new THREE.SphereGeometry(0.13, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), M(0xffffff), 0, 0.03, 0, g);
@@ -128,19 +171,31 @@ export function dressHuman(h, outfit, acc) {
     }
     add('crown', g, u.head);
   }
-  if (acc.bag) add('bag', mesh(box(0.24, 0.18, 0.08), M(0x5a2d0c, { roughness: 0.35 }), 0, -0.66, 0.02), u.arms[1]);
+  if (acc.bag) add('bag', mesh(box(0.24, 0.18, 0.08), M(0x5a2d0c, { roughness: 0.35 }), 0, -0.36, 0.02), u.elbows[1]);
 }
 
 // ---------------------------------------------------------------- vehículos
 const wheelGeo = new THREE.CylinderGeometry(1, 1, 1, 20); wheelGeo.rotateZ(Math.PI / 2);
-const tyre = M(0x111111, { roughness: 0.9 });
-const rim = M(0xcfd3d6, { metalness: 1, roughness: 0.25 });
-const glass = M(0x0a0f18, { metalness: 0.9, roughness: 0.05 });
-wheelGeo.userData.shared = true; for (const m of [tyre, rim, glass]) m.userData.shared = true;
+const tyreGeo = new THREE.TorusGeometry(0.78, 0.24, 14, 36); tyreGeo.rotateY(Math.PI / 2);
+const spokeGeo = new THREE.BoxGeometry(0.06, 1.1, 0.12);
+const hubGeo = new THREE.CylinderGeometry(0.16, 0.16, 1, 16); hubGeo.rotateZ(Math.PI / 2);
+const tyre = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.92 });
+const rim = new THREE.MeshPhysicalMaterial({ color: 0xd8dde2, metalness: 1, roughness: 0.18, clearcoat: 0.6 });
+const rimDark = new THREE.MeshStandardMaterial({ color: 0x1a1b1e, metalness: 0.4, roughness: 0.5 });
+const caliper = new THREE.MeshStandardMaterial({ color: 0xc8a020, metalness: 0.3, roughness: 0.4 });
+const glass = new THREE.MeshPhysicalMaterial({ color: 0x0b1018, metalness: 0.2, roughness: 0.02, clearcoat: 1, clearcoatRoughness: 0, reflectivity: 1, ior: 1.5, envMapIntensity: 1.6 });
+for (const g of [wheelGeo, tyreGeo, spokeGeo, hubGeo]) g.userData.shared = true;
+for (const m of [tyre, rim, glass, rimDark, caliper]) m.userData.shared = true;
 function wheel(parent, x, y, z, r, w) {
   const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g);
-  mesh(wheelGeo, tyre, 0, 0, 0, g).scale.set(w, r, r);
-  mesh(wheelGeo, rim, 0, 0, 0, g).scale.set(w * 1.05, r * 0.6, r * 0.6);
+  const t = mesh(tyreGeo, tyre, 0, 0, 0, g); t.scale.set(w * 2.2, r, r);
+  const inner = mesh(wheelGeo, rimDark, 0, 0, 0, g); inner.scale.set(w * 0.9, r * 0.72, r * 0.72);
+  const face = new THREE.Group(); face.position.x = Math.sign(x || 1) * w * 0.38; g.add(face);
+  for (let i = 0; i < 5; i++) { const sp = mesh(spokeGeo, rim, 0, 0, 0, face); sp.scale.set(1, r * 0.62, r * 0.9); sp.rotation.x = (i / 5) * Math.PI * 2; }
+  mesh(hubGeo, rim, 0, 0, 0, face).scale.set(w * 0.25, r, r);
+  const rr = mesh(new THREE.TorusGeometry(r * 0.66, r * 0.05, 6, 28), rim, 0, 0, 0, face); rr.rotation.y = Math.PI / 2;
+  const cal = mesh(new THREE.BoxGeometry(w * 0.3, r * 0.35, r * 0.25), caliper, -Math.sign(x || 1) * w * 0.05, r * 0.3, 0.0, parent);
+  cal.position.add(g.position);
   return g;
 }
 function lights(g, z, y, x, w, front) {
@@ -148,33 +203,64 @@ function lights(g, z, y, x, w, front) {
   for (const s of [-1, 1]) mesh(box(w, 0.08, 0.05), mat, x * s, y, z, g);
 }
 
+// Perfil lateral (z, y) extruido a lo ancho (x) con bordes redondeados.
+function sculpt(parent, mat, width, pts, bevel = 0.14) {
+  const sh = new THREE.Shape();
+  sh.moveTo(pts[0][0], pts[0][1]);
+  for (const p of pts.slice(1)) {
+    if (p[0] === 'q') sh.quadraticCurveTo(p[1], p[2], p[3], p[4]); else sh.lineTo(p[0], p[1]);
+  }
+  sh.closePath();
+  const geo = new THREE.ExtrudeGeometry(sh, { depth: width - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelSegments: 5, curveSegments: 18 });
+  geo.translate(0, 0, -(width - bevel * 2) / 2);
+  geo.rotateY(-Math.PI / 2);
+  geo.computeVertexNormals();
+  return mesh(geo, mat, 0, 0, 0, parent);
+}
+
 export function makeVehicle(def) {
   const g = new THREE.Group();
-  const paint = M(def.color, { metalness: 0.7, roughness: 0.22 });
+  const paint = new THREE.MeshPhysicalMaterial({ color: def.color, metalness: 0.55, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.3 });
   const dark = M(0x111214, { roughness: 0.5 });
   const wheels = [];
   const k = def.kind;
   if (k === 'super' || k === 'hyper') {
-    const L = k === 'hyper' ? 4.6 : 4.5;
-    mesh(box(2.0, 0.55, L), paint, 0, 0.55, 0, g);
-    const nose = mesh(box(1.9, 0.3, 1.2), paint, 0, 0.62, L / 2 - 0.3, g); nose.rotation.x = 0.18;
-    const cab = mesh(box(1.5, 0.5, 1.9), glass, 0, 1.05, -0.2, g); cab.scale.set(1, 1, 1);
-    mesh(box(1.55, 0.06, 1.3), paint, 0, 1.31, -0.35, g);
-    mesh(box(1.9, 0.06, 0.4), dark, 0, 1.08, -L / 2 + 0.2, g);
-    for (const s of [-1, 1]) mesh(box(0.06, 0.25, 0.25), dark, 0.75 * s, 1.0, -L / 2 + 0.25, g);
-    mesh(box(1.8, 0.25, 0.1), dark, 0, 0.45, -L / 2, g);
-    for (const s of [-1, 1]) mesh(box(0.05, 0.3, 1.2), dark, 1.01 * s, 0.6, -0.4, g);
-    lights(g, L / 2 - 0.02, 0.7, 0.72, 0.4, true); lights(g, -L / 2 - 0.02, 0.72, 0.7, 0.45, false);
-    for (const [x, z] of [[-0.95, 1.4], [0.95, 1.4], [-0.95, -1.45], [0.95, -1.45]]) wheels.push(wheel(g, x, 0.36, z, 0.36, 0.3));
+    const hy = k === 'hyper';
+    // carrocería: perfil lateral curvo extruido a lo ancho con bordes redondeados
+    sculpt(g, paint, 1.62, [
+      [-2.28, 0.34], ['q', -2.34, 0.62, -2.22, 0.86], [-1.7, hy ? 1.0 : 0.96], ['q', -0.6, 1.0, 0.7, 0.93],
+      ['q', 1.5, 0.84, 2.18, 0.62], ['q', 2.34, 0.5, 2.26, 0.3], [1.95, 0.2], [-1.95, 0.2],
+    ]);
+    // habitáculo de cristal (estilo cabina de caza)
+    sculpt(g, glass, 1.28, [[-1.55, 0.92], ['q', -1.0, 1.24, -0.2, 1.27], ['q', 0.45, 1.25, 0.85, 0.92]], 0.07);
+    sculpt(g, paint, 1.0, [[-1.2, 1.12], ['q', -0.7, 1.29, -0.2, 1.3], ['q', 0.2, 1.3, 0.35, 1.22], [-1.2, 1.14]], 0.06);
+    // tomas de aire, difusor, alerón
+    for (const s of [-1, 1]) {
+      const intake = mesh(box(0.05, 0.28, 0.9), dark, 1.04 * s, 0.6, -0.35, g); intake.rotation.y = -0.08 * s;
+      mesh(box(0.08, 0.06, 2.2), dark, 0.98 * s, 0.24, 0, g);
+      const mir = mesh(new THREE.SphereGeometry(0.08, 10, 8), paint, 0.82 * s, 1.0, 0.55, g); mir.scale.set(1.3, 0.8, 0.7);
+    }
+    mesh(box(1.7, 0.18, 0.25), dark, 0, 0.32, -2.22, g);
+    for (let i = 0; i < 6; i++) mesh(box(0.03, 0.16, 0.35), dark, -0.6 + i * 0.24, 0.3, -2.1, g);
+    mesh(box(1.8, 0.04, 0.32), dark, 0, hy ? 1.12 : 1.06, -2.0, g);
+    for (const s of [-1, 1]) mesh(box(0.05, 0.12, 0.15), dark, 0.6 * s, 1.0, -2.0, g);
+    mesh(box(1.4, 0.16, 0.12), dark, 0, 0.36, 2.25, g);
+    const hl = M(0xffffff, { emissive: 0xfff4d6, emissiveIntensity: 2 });
+    for (const s of [-1, 1]) { const l = mesh(box(0.42, 0.06, 0.18), hl, 0.62 * s, 0.68, 2.08, g); l.rotation.set(-0.35, 0.25 * s, 0); }
+    mesh(box(1.5, 0.05, 0.04), M(0x550000, { emissive: 0xff1010, emissiveIntensity: 2 }), 0, 0.82, -2.3, g);
+    for (const [x, z] of [[-0.93, 1.38], [0.93, 1.38], [-0.93, -1.42], [0.93, -1.42]]) wheels.push(wheel(g, x, 0.36, z, 0.36, 0.3));
   } else if (k === 'suv') {
     const six = def.id === 'g66';
-    mesh(box(2.1, 0.9, 5.2), paint, 0, 0.95, 0, g);
-    mesh(box(1.95, 0.75, 3.2), glass, 0, 1.75, -0.3, g);
-    mesh(box(1.98, 0.08, 3.25), paint, 0, 2.15, -0.3, g);
-    mesh(box(1.2, 0.6, 0.06), M(0xdedede, { metalness: 1, roughness: 0.2 }), 0, 1.05, 2.61, g);
-    lights(g, 2.61, 1.15, 0.8, 0.3, true); lights(g, -2.61, 1.2, 0.85, 0.25, false);
-    const zs = six ? [1.7, -0.9, -2.1] : [1.6, -1.6];
-    for (const z of zs) for (const x of [-1, 1]) wheels.push(wheel(g, x, 0.45, z, 0.45, 0.35));
+    const L = six ? 2.9 : 2.6;
+    sculpt(g, paint, 1.8, [[-L, 0.45], [-L, 1.3], ['q', -L + 0.05, 1.45, -L + 0.3, 1.45], [1.5, 1.4], ['q', 2.3, 1.3, L, 1.15], [L, 0.45], ['q', L - 0.1, 0.38, L - 0.4, 0.36], [-L + 0.4, 0.36]], 0.12);
+    sculpt(g, glass, 1.72, [[-L + 0.3, 1.4], [-L + 0.4, 2.0], [0.6, 2.02], [1.4, 1.42]], 0.08);
+    sculpt(g, paint, 1.76, [[-L + 0.35, 1.98], [-L + 0.38, 2.1], [0.7, 2.1], [0.75, 1.98]], 0.06);
+    mesh(box(1.1, 0.55, 0.06), M(0xe0e0e0, { metalness: 1, roughness: 0.15 }), 0, 1.0, L + 0.08, g);
+    for (let i = 0; i < 8; i++) mesh(box(0.04, 0.5, 0.05), M(0x777777, { metalness: 1, roughness: 0.2 }), -0.49 + i * 0.14, 1.0, L + 0.11, g);
+    for (const s of [-1, 1]) mesh(box(0.08, 0.06, L * 1.4), M(0xbbbbbb, { metalness: 1, roughness: 0.2 }), 1.02 * s, 0.55, 0, g);
+    lights(g, L + 0.08, 1.15, 0.78, 0.32, true); lights(g, -L - 0.08, 1.2, 0.85, 0.25, false);
+    const zs = six ? [1.9, -0.9, -2.1] : [1.65, -1.65];
+    for (const z of zs) for (const x of [-1, 1]) wheels.push(wheel(g, x * 0.98, 0.46, z, 0.46, 0.36));
   } else if (k === 'moto') {
     mesh(box(0.35, 0.45, 1.3), paint, 0, 0.75, 0.05, g);
     const fair = mesh(box(0.4, 0.4, 0.5), paint, 0, 0.95, 0.65, g); fair.rotation.x = -0.5;
@@ -205,13 +291,18 @@ export function makeVehicle(def) {
 // Coches de tráfico (más simples).
 export function makeTrafficCar(color) {
   const g = new THREE.Group();
-  const p = M(color, { metalness: 0.5, roughness: 0.35 });
+  const p = new THREE.MeshPhysicalMaterial({ color, metalness: 0.5, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.08 });
   mesh(box(1.85, 0.7, 4.4), p, 0, 0.7, 0, g);
   mesh(box(1.65, 0.6, 2.3), glass, 0, 1.3, -0.2, g);
   mesh(box(1.68, 0.06, 2.1), p, 0, 1.62, -0.25, g);
   lights(g, 2.21, 0.8, 0.65, 0.3, true); lights(g, -2.21, 0.85, 0.65, 0.3, false);
   const wheels = [];
-  for (const [x, z] of [[-0.9, 1.4], [0.9, 1.4], [-0.9, -1.4], [0.9, -1.4]]) wheels.push(wheel(g, x, 0.34, z, 0.34, 0.25));
+  for (const [x, z] of [[-0.9, 1.4], [0.9, 1.4], [-0.9, -1.4], [0.9, -1.4]]) {
+    const w = new THREE.Group(); w.position.set(x, 0.34, z); g.add(w);
+    const t = mesh(wheelGeo, tyre, 0, 0, 0, w); t.scale.set(0.25, 0.34, 0.34); t.castShadow = false;
+    mesh(wheelGeo, rim, 0, 0, 0, w).scale.set(0.27, 0.2, 0.2);
+    wheels.push(w);
+  }
   g.userData.wheels = wheels;
   return g;
 }
@@ -223,7 +314,7 @@ function burj() {
   // Burj Khalifa: 828 m. Planta en "Y" que se va escalonando, con aguja.
   const g = new THREE.Group();
   const mat = M(0xb8c6d4, { metalness: 0.85, roughness: 0.18 });
-  const ribs = M(0xe6ebef, { metalness: 0.6, roughness: 0.3 });
+  const ribs = M(0xe6ebef, { metalness: 0.6, roughness: 0.3, emissive: 0x9cc8ff, emissiveIntensity: 0 });
   const tiers = 14, top = 585;
   let y = 0;
   for (let i = 0; i < tiers; i++) {
@@ -245,7 +336,7 @@ function burj() {
   beacon.castShadow = false;
   // podio y fuente
   mesh(new THREE.CylinderGeometry(60, 61, 0.12, 48), stone(0xc9c2b3), 0, 0.06, 0, g);
-  return { group: g, footprint: 34, height: 828 };
+  return { group: g, footprint: 34, height: 828, nightMat: ribs };
 }
 
 function eiffel() {
